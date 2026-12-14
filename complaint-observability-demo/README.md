@@ -17,9 +17,9 @@
 
 以下命令均从本目录 `complaint-observability-demo` 执行。
 
-1. 安装 JDK 17、Maven、Git；Linux 脚本还需要 Bash、Python 3 和 curl。Windows 脚本使用 PowerShell 7。
-2. 准备已包含 `observability-sdk-a2a-java`、`observability-sdk-a2at-llm` 的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。当前 `sdk-lock.json` 中的历史锁定版本可能不满足上述条件，直接使用默认 `bootstrap.ps1` 可能失败；请显式指定可用源码或使用已安装的兼容 Maven 依赖。
-3. 要在 Portal 查看 Trace、Log、Metric，需要启动 Collector、存储和查询服务。只检查业务执行时可不启动存储，但不会向 Collector 导出数据。
+1. 安装 JDK 21、Maven、Git；Linux 脚本还需要 Bash、Python 3 和 curl。Windows 脚本使用 PowerShell 7（`pwsh`）。
+2. 准备已包含 `observability-sdk-a2a-java`、`observability-sdk-a2at-llm` 及官方 A2A 1.5.1 Span 适配的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。`sdk-lock.json` 已更新指向支持官方 A2A 1.5.1 集成的 SDK 提交；如需使用本地源码，请显式传参或使用已安装的兼容 Maven 依赖。
+3. 要在 Portal 查看 Trace、Log、Metric，需要启动 Collector、存储和查询服务。启用遥测时，四进程脚本默认设置 `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram` 以匹配查询服务的 Native Histogram 指标查询；只检查业务执行时可不启动存储，但不会向 Collector 导出数据。
 4. 四进程默认使用本机 `9101`–`9104` 端口，请确保端口空闲。每次使用新的 `RunId`：脚本根据报告文件是否存在判断运行完成，重复使用旧 ID 可能读到旧报告。
 
 ### Windows：安装 SDK 依赖
@@ -36,7 +36,7 @@
   -SkipAuxiliarySources
 ```
 
-脚本会构建并安装指定的 SDK、两个采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。需要运行 Python MockAgent 互通探针时，不要跳过辅助源码。
+脚本会构建并安装指定的 SDK、两个采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。
 
 下方 Windows 示例假设以上版本已安装；如果使用其他版本，请替换三个版本参数。`bootstrap.ps1` 在不指定源码时会按 `sdk-lock.json` 克隆和检出依赖，还会对锁定的引擎应用本地补丁；现有 `.vendor` 仓库有未提交修改时会停止。
 
@@ -256,12 +256,8 @@ curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 | `run-four-jvm.ps1` | Windows 运行、停止并验证单个四进程场景；适合生成 Portal 数据。 |
 | `start-four-jvm.ps1` / `stop-four-jvm.ps1` | Windows 分步启动或关闭四个进程；调试时使用，停止时传相同的 `-RunId`。 |
 | `verify-multiprocess.ps1` | 验证已有四进程报告；需传与运行一致的 `-RunId`、`-Scenario`、`-Case`。 |
-| `run.ps1` | 在单 JVM 中运行原投诉场景，`-Transport memory` 或 `http`；适合快速排查。 |
-| `verify.ps1` | 验证单 JVM 原投诉报告；不传 `-RunId` 时会先执行一次。 |
-| `verify-storage.ps1` | 对已启用遥测的原投诉运行检查本地 Trace、Log、Metric，并保存 `.storage.json`；默认服务名用于单 JVM，可按实际服务名调整。 |
-| `run-host.ps1` | 启动并验证提供 `/runs` 的单 JVM Host API。 |
-| `run-mockagent-interop.ps1` | 验证 Java 与 Python MockAgent 的互通，需要辅助源码；首次可加 `-InstallDependencies`。 |
-| `verify_collector_a2a_trace.py` | 检查原投诉运行的 Collector detailed debug 日志中的 A2A/流式/Webhook 关联；参数为日志路径和 run ID。 |
+| `verify-storage.ps1` | 对已启用遥测的原投诉运行检查本地 Trace、Log、Metric，并保存 `.storage.json`；使用 `-ServiceName complaint-waimo` 指定主服务名。 |
+| `verify_collector_a2a_trace.py` | 检查原投诉运行的 Collector detailed debug 日志中的 A2A/流式（含跨 Trace Span Link）/Webhook 关联；参数为日志路径和 run ID。 |
 | `verify_stream_links.py` | 基于原投诉的 `.storage.json` 和本地 Jaeger 检查流式 Span；参数为 run ID。 |
 | `linux/run-scenarios.sh` | Linux 顺序运行全部 20 个四进程场景，可选择物理或模拟时间。 |
 | `linux/run-simulated.sh` | Linux 快速执行单场景并生成模拟时间数据。 |
