@@ -40,7 +40,7 @@ $finish = Join-Path $dir 'finish'
 $result = Join-Path $dir 'result'
 $duration = if ($Scenario -eq 'mobile-fault') { 7200 } else { 1800 }
 $python = (Get-Command python -CommandType Application).Source | Select-Object -First 1
-$proxyArgs = @((Join-Path $PSScriptRoot 'simulated_telemetry.py'), '--port-file', $port, '--finish-file', $finish, '--result-file', $result, '--target', $OtelEndpoint, '--duration', "$duration") | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }
+$proxyArgs = @((Join-Path $PSScriptRoot 'simulated_telemetry.py'), '--port-file', $port, '--finish-file', $finish, '--result-file', $result, '--target', $OtelEndpoint, '--run-id', $RunId, '--duration', "$duration") | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }
 $proxy = Start-Process -FilePath $python -ArgumentList $proxyArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
 $oldScale = $env:DEMO_DURATION_SCALE
 $oldLlm = $env:DEMO_LLM_DELAY_MS
@@ -63,6 +63,7 @@ try {
     $reportPath = Join-Path $root "artifacts\$RunId.json"
     $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json -AsHashtable
     $report['timeMode'] = 'simulated'
+    $report['isolatedMetricRunId'] = $RunId
     Save-Report $report $reportPath
     if (-not $report['otelFlush']) { throw 'Workflow telemetry flush failed; simulation was not replayed' }
     foreach ($role in @('west', 'east', 'transport', 'waimo')) {

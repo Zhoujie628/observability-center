@@ -62,6 +62,13 @@ class SignalInventoryProofTest {
     var streamMetric=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2a.streaming.duration")).toList();
     assertEquals(1,streamMetric.size()); assertEquals(1,streamMetric.get(0).getHistogramData().getPoints().stream().mapToLong(p->p.getCount()).sum());
     assertEquals("a2at.observability",streamMetric.get(0).getInstrumentationScopeInfo().getName());
+    var substepDuration=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2at.substep.duration")).findFirst().orElseThrow();
+    assertEquals("ms",substepDuration.getUnit());
+    assertEquals(2,substepDuration.getHistogramData().getPoints().stream().mapToLong(p->p.getCount()).sum());
+    var substepCount=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2at.substep.count")).findFirst().orElseThrow();
+    assertEquals(2,substepCount.getLongSumData().getPoints().stream().mapToLong(p->p.getValue()).sum());
+    assertEquals("s",clientMetric.get(0).getUnit());
+    assertEquals("s",streamMetric.get(0).getUnit());
     if (nativeMode) {
      var serverEntry=spans.getFinishedSpanItems().stream().filter(s->s.getName().equals("SendStreamingMessage") && s.getKind()==io.opentelemetry.api.trace.SpanKind.SERVER).findFirst().orElseThrow();
      assertEquals("notification-t",serverEntry.getAttributes().get(io.opentelemetry.api.common.AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")));

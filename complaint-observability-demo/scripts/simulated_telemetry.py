@@ -40,7 +40,15 @@ def attributes(items):
     return {item.key: item.value.string_value for item in items if item.value.WhichOneof('value') == 'string_value'}
 
 
-def replay(requests, duration_seconds, target):
+def set_string_attribute(items, key, value):
+    for item in items:
+        if item.key == key:
+            item.value.string_value = value
+            return
+    items.add(key=key).value.string_value = value
+
+
+def transform_telemetry(requests, duration_seconds, run_id=''):
     if duration_seconds <= 0:
         raise ValueError('simulated duration must be positive')
     instances = set()
@@ -75,7 +83,7 @@ def replay(requests, duration_seconds, target):
 
     for req in requests['/v1/traces']:
         for resource in req.resource_spans:
-            resource.resource.attributes.add(key='demo.time.mode').value.string_value = 'simulated'
+            set_string_attribute(resource.resource.attributes, 'demo.time.mode', 'simulated')
             for scope in resource.scope_spans:
                 for span in scope.spans:
                     span.start_time_unix_nano = mapped(span.start_time_unix_nano)
@@ -85,7 +93,7 @@ def replay(requests, duration_seconds, target):
 
     for req in requests['/v1/logs']:
         for resource in req.resource_logs:
-            resource.resource.attributes.add(key='demo.time.mode').value.string_value = 'simulated'
+            set_string_attribute(resource.resource.attributes, 'demo.time.mode', 'simulated')
             for scope in resource.scope_logs:
                 for record in scope.log_records:
                     record.time_unix_nano = mapped(record.time_unix_nano)
@@ -93,7 +101,7 @@ def replay(requests, duration_seconds, target):
 
     for req in requests['/v1/metrics']:
         for resource in req.resource_metrics:
-            resource.resource.attributes.add(key='demo.time.mode').value.string_value = 'simulated'
+            set_string_attribute(resource.resource.attributes, 'demo.time.mode', 'simulated')
             for scope in resource.scope_metrics:
                 for metric in scope.metrics:
                     kind = metric.WhichOneof('data')
@@ -101,11 +109,15 @@ def replay(requests, duration_seconds, target):
                         continue
                     duration_metric = metric.name.startswith('gen_ai.') and metric.name.endswith(('.duration', '_duration'))
                     for point in getattr(metric, kind).data_points:
+                        if run_id:
+                            set_string_attribute(point.attributes, 'demo.run.id', run_id)
                         for exemplar in getattr(point, 'exemplars', []):
                             exemplar.time_unix_nano = mapped(exemplar.time_unix_nano)
                             if duration_metric:
                                 if exemplar.WhichOneof('value') == 'as_double':
                                     exemplar.as_double *= scale
+                                elif exemplar.WhichOneof('value') == 'as_int':
+                                    exemplar.as_int = round(exemplar.as_int * scale)
                         if not duration_metric:
                             continue
                         if kind == 'histogram':
@@ -123,6 +135,11 @@ def replay(requests, duration_seconds, target):
                             if point.positive.bucket_counts: point.positive.offset += shift
                             if point.negative.bucket_counts: point.negative.offset += shift
 
+    return len(spans), scale, sorted(instances)
+
+
+def replay(requests, duration_seconds, target, run_id=''):
+    count, scale, instances = transform_telemetry(requests, duration_seconds, run_id)
     endpoint = urlparse(target)
     if endpoint.scheme != 'http' or not endpoint.netloc:
         raise ValueError('collector endpoint must be an insecure OTLP gRPC http://host:port URL')
@@ -139,7 +156,7 @@ def replay(requests, duration_seconds, target):
                 partial = result.partial_success
                 if getattr(partial, 'rejected_spans', 0) or getattr(partial, 'rejected_log_records', 0) or getattr(partial, 'rejected_data_points', 0):
                     raise RuntimeError(f'collector rejected data: {partial}')
-    return len(spans), scale, sorted(instances)
+    return count, scale, instances
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -177,6 +194,7 @@ def main():
     p.add_argument('--finish-file', required=True)
     p.add_argument('--result-file', required=True)
     p.add_argument('--target', required=True)
+    p.add_argument('--run-id', default='')
     p.add_argument('--duration', type=int, required=True)
     args = p.parse_args()
     endpoint = urlparse(args.target)
@@ -199,7 +217,7 @@ def main():
         thread.join()
         if server.failure:
             raise RuntimeError(f'capture failed: {server.failure}')
-        count, factor, instances = replay(server.requests, args.duration, args.target)
+        count, factor, instances = replay(server.requests, args.duration, args.target, args.run_id)
         Path(args.result_file).write_text(json.dumps({'status': 'ok', 'spans': count, 'scale': factor,
                                                       'metricInstances': instances}), encoding='utf-8')
     except Exception as error:
