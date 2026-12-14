@@ -80,6 +80,7 @@ import org.slf4j.LoggerFactory;
  * {@link RestHandler}.
  */
 final class HttpMockAgentServer implements AutoCloseable {
+    static final long STREAM_TIMEOUT_SECONDS = 9000;
     private static final Logger LOGGER = LoggerFactory.getLogger(HttpMockAgentServer.class);
     private static final int THREAD_COUNT = 8;
     private static final int MAX_HEADER_BYTES = 64 * 1024;
@@ -473,7 +474,7 @@ final class HttpMockAgentServer implements AutoCloseable {
             @Override public void onComplete() { finished.countDown(); }
         });
         try {
-            if (!finished.await(180, java.util.concurrent.TimeUnit.SECONDS)) {
+            if (!finished.await(STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 if (active.get() != null) active.get().cancel();
                 throw new IOException("A2A stream timed out");
             }
