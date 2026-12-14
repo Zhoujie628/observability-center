@@ -68,13 +68,13 @@ export OBSERVABILITY_INTEGRATION_VERSION=0.1.0-demo-SNAPSHOT
 
 ```powershell
 # Windows；未指定时脚本会按相对路径查找 SDK 存储目录
-.\scripts\start.ps1 -StorageRoot 'C:\path\to\observability-sdk-java\deploy\local-storage'
+.\scripts\demo.ps1 storage start -StorageRoot 'C:\path\to\observability-sdk-java\deploy\local-storage'
 ```
 
 ```bash
 # Linux
 export OPENAN_STORAGE_ROOT=/path/to/observability-sdk-java/deploy/local-storage
-bash scripts/linux/start-storage.sh
+bash scripts/linux/demo.sh storage start
 ```
 
 Windows 脚本优先使用 Docker CLI，找不到时尝试 WSL 的 Ubuntu 发行版；可用 `-WslDistro` 指定其他发行版。默认 OTLP/gRPC 地址为 `http://127.0.0.1:14317`。存储入口与验证方法见 [本地存储查看指南](docs/LOCAL_STORAGE_VIEWING.md)。
@@ -99,11 +99,11 @@ export OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponentia
 
 ```powershell
 python -m pip install -r .\scripts\requirements-simulated.txt
-.\scripts\run-simulated.ps1 -Scenario complaint -RunId "sim-complaint-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
+.\scripts\demo.ps1 run -Scenario complaint -Simulated -RunId "sim-complaint-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
   -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
 # 全部 20 个场景按顺序生成
-.\scripts\run-scenarios.ps1 -TimeMode simulated -RunId "sim-batch-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
+.\scripts\demo.ps1 run -Scenario all -Simulated -RunId "sim-batch-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
   -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
 ```
@@ -111,8 +111,8 @@ python -m pip install -r .\scripts\requirements-simulated.txt
 ```bash
 python3 -m pip install -r scripts/requirements-simulated.txt
 # 按上文设置 WORKFLOW_ENGINE_VERSION、OBSERVABILITY_VERSION 等变量
-bash scripts/linux/run-simulated.sh success "sim-complaint-$(date +%s%3N)" complaint
-TIME_MODE=simulated bash scripts/linux/run-scenarios.sh "sim-batch-$(date +%s%3N)"
+bash scripts/linux/demo.sh run --scenario complaint --simulated --run-id "sim-complaint-$(date +%s%3N)"
+bash scripts/linux/demo.sh run --scenario all --simulated --run-id "sim-batch-$(date +%s%3N)"
 ```
 
 每次必须使用新的 RunId；单次脚本使用 9101–9104 端口，请顺序运行。`OtelEndpoint`（Windows）或 `OTEL_ENDPOINT`（Linux）可指定 Collector 地址。查询服务使用报告里的实例信息隔离不同执行的指标；Trace、日志和指标仍需检查存储及查询服务的状态。
@@ -141,16 +141,16 @@ export DEMO_DURATION_SCALE=0 DEMO_LLM_DELAY_MS=0
 Windows 示例运行个人业务投诉场景 `ig1504a`，启用遥测并写入本地 Collector：
 
 ```powershell
-.\scripts\run-four-jvm.ps1 -Scenario ig1504a -RunId 'demo-ig1504a-001' -EnableTelemetry `
+.\scripts\demo.ps1 run -Scenario ig1504a -RunId 'demo-ig1504a-001' -EnableTelemetry `
   -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
 ```
 
-Linux 示例使用上面设置的版本变量。参数依次是业务分支、运行 ID、场景名：
+Linux 示例使用上面设置的版本变量：
 
 ```bash
-ENABLE_TELEMETRY=true bash scripts/linux/run-four-jvm.sh success demo-ig1504a-001 ig1504a
+bash scripts/linux/demo.sh run --scenario ig1504a --run-id demo-ig1504a-001 --telemetry
 ```
 
 脚本构建应用、启动四个进程、等待 AgentCard、运行工作流、关闭进程并验证报告。Windows 成功摘要中的 `success: true` 和 `failureCount: 0`、Linux 输出中的同名字段表示执行和脚本校验通过；存储是否收到信号还需查询验证。
@@ -158,38 +158,38 @@ ENABLE_TELEMETRY=true bash scripts/linux/run-four-jvm.sh success demo-ig1504a-00
 ### 一次运行全部 20 个场景
 
 ```powershell
-.\scripts\run-scenarios.ps1 -RunId 'demo-batch-001' -EnableTelemetry `
+.\scripts\demo.ps1 run -Scenario all -RunId 'demo-batch-001' -EnableTelemetry `
   -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
 ```
 
 ```bash
-ENABLE_TELEMETRY=true bash scripts/linux/run-scenarios.sh demo-batch-001
+bash scripts/linux/demo.sh run --scenario all --run-id demo-batch-001 --telemetry
 ```
 
-批量脚本顺序运行，实际 ID 是 `<批次ID>-<场景名>`，例如 `demo-batch-001-ig1504a`；中途失败时停止。每个运行都会启动并关闭四个进程，本地存储保持运行。要生成更多批次，换一个批次 ID 再运行。
+批量运行按顺序执行，实际 ID 是 `<批次ID>-<场景名>`，例如 `demo-batch-001-ig1504a`；中途失败时停止。每个运行都会启动并关闭四个进程，本地存储保持运行。要生成更多批次，换一个批次 ID 再运行。
 
-不加 Windows 的 `-EnableTelemetry`，或不设置 Linux 的 `ENABLE_TELEMETRY=true`，可只运行和检查报告。要使用其他 Collector，Windows 传 `-OtelEndpoint 'http://host:4317'`，Linux 设置 `OTEL_ENDPOINT=http://host:4317`；地址应是 OTLP/gRPC 入口。
+不加 Windows 的 `-EnableTelemetry`，或不加 Linux 的 `--telemetry`（或 `ENABLE_TELEMETRY=true`），可只运行和检查报告。要使用其他 Collector，Windows 传 `-OtelEndpoint 'http://host:4317'`，Linux 设置 `OTEL_ENDPOINT=http://host:4317`；地址应是 OTLP/gRPC 入口。
 
 ### 构造失败记录
 
 原企业专线投诉场景支持三条预设结果；其他 benchmark 场景目前只支持 `success`。
 
 ```powershell
-.\scripts\run-four-jvm.ps1 -Scenario complaint -Case authorization-denied -RunId 'demo-denied-001' -EnableTelemetry `
+.\scripts\demo.ps1 run -Scenario complaint -Case authorization-denied -RunId 'demo-denied-001' -EnableTelemetry `
   -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
-.\scripts\run-four-jvm.ps1 -Scenario complaint -Case diagnosis-failed -RunId 'demo-diagnosis-failed-001' -EnableTelemetry `
+.\scripts\demo.ps1 run -Scenario complaint -Case diagnosis-failed -RunId 'demo-diagnosis-failed-001' -EnableTelemetry `
   -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
   -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
 ```
 
 ```bash
-ENABLE_TELEMETRY=true bash scripts/linux/run-four-jvm.sh authorization-denied demo-denied-001 complaint
-ENABLE_TELEMETRY=true bash scripts/linux/run-four-jvm.sh diagnosis-failed demo-diagnosis-failed-001 complaint
+bash scripts/linux/demo.sh run --scenario complaint --case authorization-denied --run-id demo-denied-001 --telemetry
+bash scripts/linux/demo.sh run --scenario complaint --case diagnosis-failed --run-id demo-diagnosis-failed-001 --telemetry
 ```
 
 `authorization-denied` 模拟授权拒绝，`diagnosis-failed` 模拟 West 诊断不可用；执行结果预期为业务失败，脚本会核对对应的失败路径。
@@ -248,31 +248,22 @@ curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 
 | 脚本 | 用途 |
 | --- | --- |
-| `bootstrap.ps1` | Windows 克隆或使用指定源码，安装 SDK 和引擎依赖并运行单元测试。 |
-| `start.ps1` / `stop.ps1` | Windows 启动或停止本地 Docker Compose 存储；停止时使用与启动相同的 `-StorageRoot`。 |
-| `run-scenarios.ps1` | Windows 顺序运行全部 20 个四进程场景，可选择物理或模拟时间。 |
-| `run-simulated.ps1` | Windows 快速执行单场景并生成模拟时间数据。 |
+| `demo.ps1` | Windows 统一入口：`run`（单场景或 `-Scenario all` 批量，支持 `-Simulated` / `-EnableTelemetry`）、`storage start\|stop`、`start-roles`、`stop-roles`、`verify`。 |
+| `linux/demo.sh` | Linux 统一入口：`run`（`--scenario <name\|all>`、`--case`、`--run-id`、`--simulated`、`--telemetry`）和 `storage start\|stop`。 |
+| `bootstrap.ps1` | Windows 克隆或使用指定源码，安装 SDK 和引擎依赖并运行单元测试（同时供 `npm run gen:catalog` 同步 `.vendor`）。 |
 | `simulated_telemetry.py` / `requirements-simulated.txt` | 本地捕获和回放模拟遥测，以及其 Python 依赖。 |
-| `run-four-jvm.ps1` | Windows 运行、停止并验证单个四进程场景；适合生成 Portal 数据。 |
-| `start-four-jvm.ps1` / `stop-four-jvm.ps1` | Windows 分步启动或关闭四个进程；调试时使用，停止时传相同的 `-RunId`。 |
-| `verify-multiprocess.ps1` | 验证已有四进程报告；需传与运行一致的 `-RunId`、`-Scenario`、`-Case`。 |
+| `verify_telemetry.py` | 遥测校验工具：`collector-log` 检查 Collector debug 日志中的 A2A/跨 Trace 流式 Span Link/Webhook 关联；`stream-links` 检查本地 Jaeger 流式 Span Link。 |
 | `verify-storage.ps1` | 对已启用遥测的原投诉运行检查本地 Trace、Log、Metric，并保存 `.storage.json`；使用 `-ServiceName complaint-waimo` 指定主服务名。 |
-| `verify_collector_a2a_trace.py` | 检查原投诉运行的 Collector detailed debug 日志中的 A2A/流式（含跨 Trace Span Link）/Webhook 关联；参数为日志路径和 run ID。 |
-| `verify_stream_links.py` | 基于原投诉的 `.storage.json` 和本地 Jaeger 检查流式 Span；参数为 run ID。 |
-| `linux/run-scenarios.sh` | Linux 顺序运行全部 20 个四进程场景，可选择物理或模拟时间。 |
-| `linux/run-simulated.sh` | Linux 快速执行单场景并生成模拟时间数据。 |
-| `linux/run-four-jvm.sh` | Linux 运行、停止并验证单个四进程场景。 |
-| `linux/start-storage.sh` / `linux/stop-storage.sh` | Linux 启动或停止本地 Docker Compose 存储。 |
 
 停止本 Demo 启动的本地存储时，使用启动时相同的存储目录：
 
 ```powershell
-.\scripts\stop.ps1 -StorageRoot 'C:\path\to\observability-sdk-java\deploy\local-storage'
+.\scripts\demo.ps1 storage stop -StorageRoot 'C:\path\to\observability-sdk-java\deploy\local-storage'
 ```
 
 ```bash
 # OPENAN_STORAGE_ROOT 保持为启动时的值
-bash scripts/linux/stop-storage.sh
+bash scripts/linux/demo.sh storage stop
 ```
 
 更多细节：[Demo 运行机制](docs/DEMO_RUNTIME_GUIDE.md)、[分层 PSOP 说明](docs/LAYERED_PSOP_REFACTOR_PLAN.md)、[本地存储查看指南](docs/LOCAL_STORAGE_VIEWING.md) 和 [Query Service](../observability-query-service/README.md)。
