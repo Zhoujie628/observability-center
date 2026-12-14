@@ -43,20 +43,23 @@ classpath="$demo_root/target/classes:$(tr -d '\r\n' < "$demo_root/target/classpa
 
 roles=("west:9101:complaint-west" "east:9102:complaint-east" "transport:9103:complaint-transport" "waimo:9104:complaint-waimo")
 pids=()
+cleaned=false
 cleanup() {
+  $cleaned && return
+  cleaned=true
   for entry in "${roles[@]}"; do IFS=: read -r _ port _ <<< "$entry"; curl -fsS --max-time 2 -X POST "http://127.0.0.1:$port/admin/shutdown" >/dev/null || true; done
   for pid in "${pids[@]}"; do for _ in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep .25; done; kill "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 for entry in "${roles[@]}"; do
   IFS=: read -r role port service <<< "$entry"; url="http://127.0.0.1:$port"; log="$log_root/$run_id.$role.out.log"
-  OTEL_EXPORTER_OTLP_PROTOCOL=grpc OTEL_EXPORTER_OTLP_ENDPOINT="$otel_endpoint" java -cp "$classpath" \
+  OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_PROTOCOL:-grpc}" OTEL_EXPORTER_OTLP_ENDPOINT="$otel_endpoint" java -cp "$classpath" \
     -Ddemo.role="$role" -Ddemo.case="$case_name" -Ddemo.scenario="$scenario" -Ddemo.run.id="$run_id" -Ddemo.port="$port" \
     -Ddemo.public.url="$url" -Ddemo.service.name="$service" -Ddemo.otel.enabled="$telemetry" \
     -Ddemo.west.url=http://127.0.0.1:9101 -Ddemo.east.url=http://127.0.0.1:9102 \
     -Ddemo.transport.url=http://127.0.0.1:9103 -Ddemo.waimo.url=http://127.0.0.1:9104 net.openan.demo.complaint.RoleMain >"$log" 2>&1 &
   pids+=("$!")
-  ready=false; for _ in {1..180}; do curl -fsS --max-time 2 "$url/.well-known/agent-card.json" | grep -q '"name"' && { ready=true; break; }; sleep .25; done
+  ready=false; for _ in {1..180}; do curl -fs --max-time 2 "$url/.well-known/agent-card.json" | grep -q '"name"' && { ready=true; break; }; sleep .25; done
   $ready || { echo "AgentCard did not become ready: $url" >&2; exit 1; }
 done
 for _ in $(seq 1 $((timeout_seconds * 2))); do [[ -f "$artifact_root/$run_id.json" ]] && break; sleep .5; done

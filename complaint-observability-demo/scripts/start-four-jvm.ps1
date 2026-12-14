@@ -26,6 +26,8 @@ param(
     [string]$RunId = "four-jvm-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())",
     [switch]$EnableTelemetry,
     [string]$OtelEndpoint = 'http://127.0.0.1:14317',
+    [ValidateSet('grpc', 'http/protobuf')]
+    [string]$OtelProtocol = 'grpc',
     [string]$WorkflowEngineVersion = '',
     [string]$ObservabilityVersion = '',
     [string]$ObservabilityIntegrationVersion = '',
@@ -79,7 +81,7 @@ $oldEndpoint = $env:OTEL_EXPORTER_OTLP_ENDPOINT
 
 try {
     if ($EnableTelemetry) {
-        $env:OTEL_EXPORTER_OTLP_PROTOCOL = 'grpc'
+        $env:OTEL_EXPORTER_OTLP_PROTOCOL = $OtelProtocol
         $env:OTEL_EXPORTER_OTLP_ENDPOINT = $OtelEndpoint
     }
     foreach ($role in $roles) {

@@ -265,6 +265,17 @@ class WorkflowRepository:
         start, end = self._metric_window(task, query)
         services = "|".join(task["metricServiceNames"])
         labels = 'service_name=~"%s"' % services
+        instances = {tuple(pair) for pair in task.get("metricInstances", [])
+                     if isinstance(pair, list) and len(pair) == 2 and all(isinstance(value, str) for value in pair)}
+        try:
+            for resource in self.trace(task, {}).get("resourceSpans", []):
+                attrs = {item.get("key"): (item.get("value") or {}).get("stringValue")
+                         for item in (resource.get("resource") or {}).get("attributes", [])}
+                if attrs.get("service.name") and attrs.get("service.instance.id"):
+                    instances.add((attrs["service.name"], attrs["service.instance.id"]))
+        except SourceUnavailable:
+            pass
+        use_instances = bool(instances) and set(task["metricServiceNames"]).issubset({name for name, _ in instances})
         signals = []
         requested = query.get("metric")
         for key, metric in self.METRICS.items():
@@ -273,15 +284,22 @@ class WorkflowRepository:
             result = self._prom_query_range(metric + "{" + labels + "}", start, end, query.get("step", "15s"))
             signals.append({"name": key, "metric": metric, "unit": self._unit_of(metric),
                             "series": result})
+        if use_instances and any(not (series.get("metric") or {}).get("instance")
+                                 for signal in signals for series in signal["series"]):
+            use_instances = False
+        if use_instances:
+            for signal in signals:
+                signal["series"] = [series for series in signal["series"]
+                                    if ((series.get("metric") or {}).get("service_name"),
+                                        (series.get("metric") or {}).get("instance")) in instances]
         has_metric = any(signal["series"] for signal in signals)
         # workflowDuration：native 直方图聚合（classic _sum/_count 序列已不存在）。
-        # scope/partial 维持 service 口径：窗口按该执行轨迹的时间取（构造保证），
-        # 但"值 = 本 run 全量"依赖部署事实（每 run 新 JVM 归零，four-jvm/run.ps1 成立；
-        # HostMain 长驻连跑为跨 run 累计值）——该事实登记在 README，不进响应契约。
+        # Instance identity prevents mixing concurrent short-lived roles when available;
+        # it does not prove that all exported metric samples reached the backend.
         wf_count, wf_sum = self._histogram_totals(signals, "workflowDuration")
         return {"runId": task["runId"], "workflowId": task["workflowId"],
                 "collection": {"from": start.isoformat(), "to": end.isoformat(),
-                               "scope": "service", "serviceNames": task["metricServiceNames"]},
+                               "scope": "instance" if use_instances else "service", "serviceNames": task["metricServiceNames"]},
                 "summary": {"workflowCount": self._last_value(signals, "workflowCount"),
                             "workflowDuration": {"avg": wf_sum / wf_count if wf_count else None,
                                                  "p95": None, "unit": "ms"},
@@ -339,6 +357,8 @@ class WorkflowRepository:
                 "workflowType": ((report.get("events") or [{}])[0].get("data") or {}).get("workflow", ""),
                 "name": report.get("case", "workflow"), "status": "success" if report.get("success") else "error",
                 "startedAt": started_at.isoformat().replace("+00:00", "Z"), "durationMs": duration_ms,
+                "timeMode": report.get("timeMode", "physical"),
+                "metricInstances": report.get("metricInstances", []),
                 "traceId": trace_id or "", "spanCount": trace.get("spanCount", 0),
                 "agents": agents,
                 "serviceName": self._report_service_name(report),
@@ -426,7 +446,11 @@ class WorkflowRepository:
         end = start + timedelta(milliseconds=max(task["durationMs"], 1_000)) + timedelta(seconds=30)
         start -= timedelta(seconds=15)
         if query.get("windowMin"):
-            end = start + timedelta(seconds=15, minutes=min(max(int(query["windowMin"]), 1), 60))
+            window = timedelta(minutes=min(max(int(query["windowMin"]), 1), 60))
+            if task.get("timeMode") == "simulated":
+                start = max(start, end - window)
+            else:
+                end = start + timedelta(seconds=15) + window
         return start, end
 
     def _prom_query_range(self, expression, start, end, step):

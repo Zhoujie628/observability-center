@@ -91,6 +91,32 @@ export OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponentia
 
 ### 模拟耗时
 
+有两种生成方式：默认物理时间模式实际等待；模拟时间模式先快速执行工作流，再把本次 Trace、日志时间和耗时指标按同一比例映射到过去的时间线上。模拟模式中，企业专线等场景的根工作流为 30 分钟，`mobile-fault` 为 2 小时；结束时间为实际完成时间。
+
+模拟时间是对快速执行轨迹的线性拉伸，并非逐个步骤的真实业务耗时；`mobile-fault` 的人工步骤不会固定显示为 90 分钟。指标的数值被缩放，Prometheus 样本采集时间保留实际导出时间，指数直方图的桶边界受桶精度影响有近似误差。不要把这些数据当作真实性能或计费数据，也不要与真实业务指标混合分析。
+
+模拟模式需要 Python 3、`grpcio` 和 `opentelemetry-proto`，以及接收本地 OTLP/gRPC 的 Collector 和支持 native histogram 的存储。当前转发仅支持无 TLS 的 `http://host:port` gRPC Collector；若需要认证或 TLS，应通过本地 Collector 转发。采集先缓存在本机内存，全部角色结束后才转发；转发中途失败时可能已有部分数据入库，需更换 RunId 后重试。
+
+```powershell
+python -m pip install -r .\scripts\requirements-simulated.txt
+.\scripts\run-simulated.ps1 -Scenario complaint -RunId "sim-complaint-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
+  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+# 全部 20 个场景按顺序生成
+.\scripts\run-scenarios.ps1 -TimeMode simulated -RunId "sim-batch-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
+  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+```
+
+```bash
+python3 -m pip install -r scripts/requirements-simulated.txt
+# 按上文设置 WORKFLOW_ENGINE_VERSION、OBSERVABILITY_VERSION 等变量
+bash scripts/linux/run-simulated.sh success "sim-complaint-$(date +%s%3N)" complaint
+TIME_MODE=simulated bash scripts/linux/run-scenarios.sh "sim-batch-$(date +%s%3N)"
+```
+
+每次必须使用新的 RunId；单次脚本使用 9101–9104 端口，请顺序运行。`OtelEndpoint`（Windows）或 `OTEL_ENDPOINT`（Linux）可指定 Collector 地址。查询服务使用报告里的实例信息隔离不同执行的指标；Trace、日志和指标仍需检查存储及查询服务的状态。
+
 四进程默认模拟约 30 分钟的自动化业务处理；`mobile-fault` 场景的 `step4` 包含模拟人工处理，额外等待 90 分钟，整个工作流约 2 小时。业务等待按工作流步骤分配，企业专线投诉包含嵌套工作流，按其模拟执行路径估算；每次模拟内容生成默认另等待 10 秒。不同场景的并发、分支和任务数会影响实际总时长，失败场景也可能提前结束。等待发生在实际执行过程中，观测时间戳不会被修改；这些时长是演示假设，不能当作真实模型或业务性能数据。
 
 可用 `DEMO_DURATION_SCALE` 将业务和人工等待按比例缩短（`0`–`1`），用 `DEMO_LLM_DELAY_MS` 调整每次内容生成等待（`0`–`30000` 毫秒）。两者都设置为 `0` 可快速回归。未通过四进程启动的程序默认不等待：
@@ -224,7 +250,9 @@ curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 | --- | --- |
 | `bootstrap.ps1` | Windows 克隆或使用指定源码，安装 SDK 和引擎依赖并运行单元测试。 |
 | `start.ps1` / `stop.ps1` | Windows 启动或停止本地 Docker Compose 存储；停止时使用与启动相同的 `-StorageRoot`。 |
-| `run-scenarios.ps1` | Windows 顺序运行全部 20 个四进程场景。 |
+| `run-scenarios.ps1` | Windows 顺序运行全部 20 个四进程场景，可选择物理或模拟时间。 |
+| `run-simulated.ps1` | Windows 快速执行单场景并生成模拟时间数据。 |
+| `simulated_telemetry.py` / `requirements-simulated.txt` | 本地捕获和回放模拟遥测，以及其 Python 依赖。 |
 | `run-four-jvm.ps1` | Windows 运行、停止并验证单个四进程场景；适合生成 Portal 数据。 |
 | `start-four-jvm.ps1` / `stop-four-jvm.ps1` | Windows 分步启动或关闭四个进程；调试时使用，停止时传相同的 `-RunId`。 |
 | `verify-multiprocess.ps1` | 验证已有四进程报告；需传与运行一致的 `-RunId`、`-Scenario`、`-Case`。 |
@@ -235,7 +263,8 @@ curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 | `run-mockagent-interop.ps1` | 验证 Java 与 Python MockAgent 的互通，需要辅助源码；首次可加 `-InstallDependencies`。 |
 | `verify_collector_a2a_trace.py` | 检查原投诉运行的 Collector detailed debug 日志中的 A2A/流式/Webhook 关联；参数为日志路径和 run ID。 |
 | `verify_stream_links.py` | 基于原投诉的 `.storage.json` 和本地 Jaeger 检查流式 Span；参数为 run ID。 |
-| `linux/run-scenarios.sh` | Linux 顺序运行全部 20 个四进程场景。 |
+| `linux/run-scenarios.sh` | Linux 顺序运行全部 20 个四进程场景，可选择物理或模拟时间。 |
+| `linux/run-simulated.sh` | Linux 快速执行单场景并生成模拟时间数据。 |
 | `linux/run-four-jvm.sh` | Linux 运行、停止并验证单个四进程场景。 |
 | `linux/start-storage.sh` / `linux/stop-storage.sh` | Linux 启动或停止本地 Docker Compose 存储。 |
 

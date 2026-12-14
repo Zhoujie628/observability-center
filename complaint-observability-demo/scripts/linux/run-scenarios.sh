@@ -21,5 +21,11 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 run_id=${1:-benchmark-$(date +%Y%m%d-%H%M%S)}
 scenarios=(complaint mobile-fault broadband-assurance ig1501 ig1501b ig1501c ig1502a ig1503a ig1503d ig1504a ig1504b ig1505g ig1521c ig1523a ig1523b ig1523d ig1523e ig1524b ig1525e ig1526a)
 for scenario in "${scenarios[@]}"; do
-  bash "$script_dir/run-four-jvm.sh" success "$run_id-$scenario" "$scenario"
+  if [[ "${TIME_MODE:-physical}" == simulated ]]; then
+    bash "$script_dir/run-simulated.sh" success "$run_id-$scenario" "$scenario"
+  elif [[ "${TIME_MODE:-physical}" == physical ]]; then
+    bash "$script_dir/run-four-jvm.sh" success "$run_id-$scenario" "$scenario"
+  else
+    echo 'TIME_MODE must be physical or simulated' >&2; exit 2
+  fi
 done

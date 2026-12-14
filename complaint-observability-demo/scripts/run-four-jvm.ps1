@@ -26,6 +26,8 @@ param(
     [string]$RunId = "four-jvm-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())",
     [switch]$EnableTelemetry,
     [string]$OtelEndpoint = 'http://127.0.0.1:14317',
+    [ValidateSet('grpc', 'http/protobuf')]
+    [string]$OtelProtocol = 'grpc',
     [string]$WorkflowEngineVersion = '',
     [string]$ObservabilityVersion = '',
     [string]$ObservabilityIntegrationVersion = '',
@@ -43,7 +45,7 @@ $started = $false
 $reportPath = Join-Path $demoRoot "artifacts\$RunId.json"
 
 try {
-    & (Join-Path $PSScriptRoot 'start-four-jvm.ps1') -Case $Case -Scenario $Scenario -RunId $RunId -EnableTelemetry:$EnableTelemetry -OtelEndpoint $OtelEndpoint -WorkflowEngineVersion $WorkflowEngineVersion -ObservabilityVersion $ObservabilityVersion -ObservabilityIntegrationVersion $ObservabilityIntegrationVersion -WestPort $WestPort -EastPort $EastPort -TransportPort $TransportPort -WaimoPort $WaimoPort | Out-Host
+    & (Join-Path $PSScriptRoot 'start-four-jvm.ps1') -Case $Case -Scenario $Scenario -RunId $RunId -EnableTelemetry:$EnableTelemetry -OtelEndpoint $OtelEndpoint -OtelProtocol $OtelProtocol -WorkflowEngineVersion $WorkflowEngineVersion -ObservabilityVersion $ObservabilityVersion -ObservabilityIntegrationVersion $ObservabilityIntegrationVersion -WestPort $WestPort -EastPort $EastPort -TransportPort $TransportPort -WaimoPort $WaimoPort | Out-Host
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $started = $true
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
