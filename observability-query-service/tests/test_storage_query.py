@@ -14,6 +14,32 @@ from observability_query_service.service import WorkflowQueryService
 
 
 class StorageQueryTests(unittest.TestCase):
+    def test_linked_stream_spans_are_bounded_and_keep_link_identity(self):
+        root, entry = "a" * 32, "b" * 16
+        other, event = "c" * 32, "d" * 16
+        base = [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "agent"}}]},
+                 "scopeSpans": [{"spans": [{"traceId": root, "spanId": entry, "kind": 2, "name": "SendStreamingMessage"}]}]}]
+        linked = {"resource": base[0]["resource"], "scopeSpans": [{"spans": [
+            {"traceId": other, "spanId": event, "name": "SendStreamingMessage-event", "kind": 2}]}]}
+        def request(url, body=None):
+            if url.endswith("/_search"):
+                filters = body["query"]["bool"]["filter"]
+                self.assertIn({"term": {"process.serviceName": "agent"}}, filters)
+                return {"hits": {"hits": [{"_source": {"traceID": other, "spanID": event}}]}}
+            return {"result": {"resourceSpans": [linked]}}
+        with patch.object(self.repo, "_request_json", side_effect=request):
+            spans, partial = self.repo._linked_stream_spans(root, base)
+        self.assertFalse(partial)
+        self.assertEqual(spans[0]["scopeSpans"][0]["spans"][0]["relatedTo"],
+                         {"traceId": root, "spanId": entry, "type": "span_link"})
+
+    def test_linked_stream_search_failure_is_partial(self):
+        root = "a" * 32
+        base = [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "agent"}}]},
+                 "scopeSpans": [{"spans": [{"spanId": "b" * 16, "kind": 2, "name": "SendStreamingMessage"}]}]}]
+        with patch.object(self.repo, "_request_json", side_effect=SourceUnavailable("offline")):
+            self.assertEqual(self.repo._linked_stream_spans(root, base), ([], True))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

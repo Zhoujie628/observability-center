@@ -202,9 +202,75 @@ class WorkflowRepository:
                         parent = parent_map.get(sp.get("spanId"))
                         if parent:
                             sp["parentSpanId"] = parent
+        linked, linked_partial = self._linked_stream_spans(trace_id, resource_spans)
+        resource_spans.extend(linked)
         status = "ready" if resource_spans else "empty"
-        return {"resourceSpans": resource_spans, "partial": False,
-                "sourceStatus": {"trace": {"status": status}}}
+        return {"resourceSpans": resource_spans, "partial": linked_partial,
+                "sourceStatus": {"trace": {"status": status, "linkedPartial": linked_partial}}}
+
+    def _linked_stream_spans(self, trace_id, resource_spans):
+        """Find bounded, same-service stream spans linked to server entries in this trace."""
+        entries = []
+        for rs in resource_spans:
+            resource = {a.get("key"): a.get("value", {}).get("stringValue")
+                        for a in rs.get("resource", {}).get("attributes", [])}
+            service = resource.get("service.name")
+            if not service:
+                continue
+            for scope in rs.get("scopeSpans", []):
+                for span in scope.get("spans", []):
+                    sid = span.get("spanId", "")
+                    if (span.get("name") == "SendStreamingMessage" and span.get("kind") in (2, "SPAN_KIND_SERVER")
+                            and re.fullmatch(r"[0-9a-f]{16}", sid)):
+                        entries.append((sid, service))
+        if not re.fullmatch(r"[0-9a-f]{32}", trace_id) or not entries:
+            return [], False
+        result, partial, seen, traces = [], False, set(), {}
+        for sid, service in entries[:20]:
+            body = {"size": 51, "_source": ["traceID", "spanID", "references", "process"],
+                    "query": {"bool": {"filter": [
+                        {"terms": {"operationName": ["SendStreamingMessage-event", "SendStreamingMessage-end"]}},
+                        {"term": {"process.serviceName": service}},
+                        {"term": {"tag.span@kind": "server"}},
+                        {"nested": {"path": "references", "query": {"bool": {"filter": [
+                            {"term": {"references.traceID": trace_id}},
+                            {"term": {"references.spanID": sid}},
+                            {"term": {"references.refType": "FOLLOWS_FROM"}}]}}}}]}}}
+            try:
+                hits = self._request_json(self.opensearch_url + "/" + SPAN_INDEX_PATTERN + "/_search", body).get("hits", {}).get("hits", [])
+            except SourceUnavailable:
+                partial = True
+                continue
+            partial |= len(hits) > 50
+            for hit in hits[:50]:
+                if len(seen) >= 50:
+                    return result, True
+                source = hit.get("_source", {})
+                linked_trace, linked_id = source.get("traceID", ""), source.get("spanID", "")
+                key = (linked_trace, linked_id)
+                if (linked_trace == trace_id or key in seen or not re.fullmatch(r"[0-9a-f]{32}", linked_trace)
+                        or not re.fullmatch(r"[0-9a-f]{16}", linked_id)):
+                    continue
+                seen.add(key)
+                try:
+                    if linked_trace not in traces:
+                        traces[linked_trace] = self._request_json(self.jaeger_url + "/api/v3/traces/" + linked_trace)
+                    payload = traces[linked_trace]
+                except SourceUnavailable:
+                    partial = True
+                    continue
+                found = False
+                for rs in payload.get("result", {}).get("resourceSpans", []):
+                    for scope in rs.get("scopeSpans", []):
+                        matches = [s for s in scope.get("spans", []) if s.get("spanId") == linked_id and s.get("traceId") == linked_trace]
+                        if matches:
+                            found = True
+                            for span in matches:
+                                span["relatedTo"] = {"traceId": trace_id, "spanId": sid, "type": "span_link"}
+                            result.append({"resource": rs.get("resource", {}), "scopeSpans": [dict(scope, spans=matches)]})
+                if not found:
+                    partial = True
+        return result, partial or len(entries) > 20
 
     def _span_parent_map(self, trace_id):
         """traceID → {spanID: parentSpanID}（来自 jaeger-jaeger-span-* 索引）。"""
