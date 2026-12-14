@@ -172,15 +172,21 @@ final class HttpMockAgentServer implements AutoCloseable {
             PushNotificationConfigStore pushStore = new InMemoryPushNotificationConfigStore();
             PushNotificationSender pushSender = (event, task) -> {
                 // Push notifications are outside this deterministic request/response demo.
+                return true;
             };
             MainEventBusProcessor eventBusProcessor =
-                    new MainEventBusProcessor(eventBus, taskStore, pushSender, queueManager);
+                    new MainEventBusProcessor(eventBus, taskStore, pushSender, queueManager) {
+                        @Override public synchronized void start() {
+                            // The demo owns the single consumer thread and stops it on close.
+                        }
+                    };
             eventBusThread = new Thread(eventBusProcessor, "a2a-events-" + agentName);
             eventBusThread.setDaemon(true);
 
             AgentExecutor executor = new RouterAgentExecutor(agentName, card.version(), router);
             RequestHandler requestHandler =
                     DefaultRequestHandler.builder()
+                            .authorizationRequired(false) // Loopback demo mock; no production authorization.
                             .agentExecutor(executor)
                             .taskStore(taskStore)
                             .queueManager(queueManager)
