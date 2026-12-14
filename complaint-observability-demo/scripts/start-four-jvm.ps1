@@ -78,11 +78,15 @@ $roles = @(
 $processes = [System.Collections.Generic.List[object]]::new()
 $oldProtocol = $env:OTEL_EXPORTER_OTLP_PROTOCOL
 $oldEndpoint = $env:OTEL_EXPORTER_OTLP_ENDPOINT
+$oldHistogram = $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION
 
 try {
     if ($EnableTelemetry) {
         $env:OTEL_EXPORTER_OTLP_PROTOCOL = $OtelProtocol
         $env:OTEL_EXPORTER_OTLP_ENDPOINT = $OtelEndpoint
+        if ([string]::IsNullOrWhiteSpace($env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION)) {
+            $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION = 'base2_exponential_bucket_histogram'
+        }
     }
     foreach ($role in $roles) {
         $arguments = @(
@@ -130,7 +134,7 @@ try {
 }
 catch {
     foreach ($item in $processes) {
-        try { Invoke-WebRequest -Method Post -Uri ($item.url + '/admin/shutdown') -TimeoutSec 2 | Out-Null } catch { }
+        try { Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($item.url + '/admin/shutdown') -TimeoutSec 2 | Out-Null } catch { }
     }
     throw
 }
@@ -139,4 +143,6 @@ finally {
     else { $env:OTEL_EXPORTER_OTLP_PROTOCOL = $oldProtocol }
     if ($null -eq $oldEndpoint) { Remove-Item Env:OTEL_EXPORTER_OTLP_ENDPOINT -ErrorAction SilentlyContinue }
     else { $env:OTEL_EXPORTER_OTLP_ENDPOINT = $oldEndpoint }
+    if ($null -eq $oldHistogram) { Remove-Item Env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION -ErrorAction SilentlyContinue }
+    else { $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION = $oldHistogram }
 }

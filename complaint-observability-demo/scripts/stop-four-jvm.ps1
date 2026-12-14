@@ -35,7 +35,7 @@ $items = @($state.roles)
 
 foreach ($item in ($items | Sort-Object role -Descending)) {
     try {
-        Invoke-WebRequest -Method Post -Uri ($item.url.TrimEnd('/') + '/admin/shutdown') -TimeoutSec 3 | Out-Null
+        Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($item.url.TrimEnd('/') + '/admin/shutdown') -TimeoutSec 3 | Out-Null
     } catch {
         Write-Verbose "Shutdown request failed for $($item.role): $($_.Exception.Message)"
     }

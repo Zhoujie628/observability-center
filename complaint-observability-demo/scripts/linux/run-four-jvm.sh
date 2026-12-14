@@ -53,7 +53,9 @@ cleanup() {
 trap cleanup EXIT
 for entry in "${roles[@]}"; do
   IFS=: read -r role port service <<< "$entry"; url="http://127.0.0.1:$port"; log="$log_root/$run_id.$role.out.log"
-  OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_PROTOCOL:-grpc}" OTEL_EXPORTER_OTLP_ENDPOINT="$otel_endpoint" java -cp "$classpath" \
+  OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_PROTOCOL:-grpc}" OTEL_EXPORTER_OTLP_ENDPOINT="$otel_endpoint" \
+    OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION="${OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION:-base2_exponential_bucket_histogram}" \
+    java -cp "$classpath" \
     -Ddemo.role="$role" -Ddemo.case="$case_name" -Ddemo.scenario="$scenario" -Ddemo.run.id="$run_id" -Ddemo.port="$port" \
     -Ddemo.public.url="$url" -Ddemo.service.name="$service" -Ddemo.otel.enabled="$telemetry" \
     -Ddemo.west.url=http://127.0.0.1:9101 -Ddemo.east.url=http://127.0.0.1:9102 \

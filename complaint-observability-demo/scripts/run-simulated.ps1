@@ -45,6 +45,9 @@ $proxy = Start-Process -FilePath $python -ArgumentList $proxyArgs -WindowStyle H
 $oldScale = $env:DEMO_DURATION_SCALE
 $oldLlm = $env:DEMO_LLM_DELAY_MS
 $oldHistogram = $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION
+function Set-JsonProperty($Target, [string]$Name, $Value) {
+    $Target | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force
+}
 function Save-Report($Report, $Path) {
     $temporary = "$Path.simulated.tmp"
     $Report | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $temporary -Encoding utf8
@@ -61,21 +64,22 @@ try {
     & (Join-Path $PSScriptRoot 'run-four-jvm.ps1') -Case $Case -Scenario $Scenario -RunId $RunId -EnableTelemetry -OtelProtocol 'http/protobuf' -OtelEndpoint $captureEndpoint -WorkflowEngineVersion $WorkflowEngineVersion -ObservabilityVersion $ObservabilityVersion -ObservabilityIntegrationVersion $ObservabilityIntegrationVersion
     if ($LASTEXITCODE -ne 0) { throw "Demo verification failed: $LASTEXITCODE" }
     $reportPath = Join-Path $root "artifacts\$RunId.json"
-    $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json -AsHashtable
-    $report['timeMode'] = 'simulated'
-    $report['isolatedMetricRunId'] = $RunId
+    $report = Get-Content -LiteralPath $reportPath -Raw -Encoding utf8 | ConvertFrom-Json
+    Set-JsonProperty $report 'timeMode' 'simulated'
+    Set-JsonProperty $report 'isolatedMetricRunId' $RunId
     Save-Report $report $reportPath
-    if (-not $report['otelFlush']) { throw 'Workflow telemetry flush failed; simulation was not replayed' }
+    if (-not $report.otelFlush) { throw 'Workflow telemetry flush failed; simulation was not replayed' }
     foreach ($role in @('west', 'east', 'transport', 'waimo')) {
-        $roleReport = Get-Content -LiteralPath (Join-Path $root "artifacts\$RunId.$role.json") -Raw | ConvertFrom-Json
+        $roleReport = Get-Content -LiteralPath (Join-Path $root "artifacts\$RunId.$role.json") -Raw -Encoding utf8 | ConvertFrom-Json
         if (-not $roleReport.otelFlush) { throw "Telemetry flush failed for $role; simulation was not replayed" }
     }
     New-Item -ItemType File -Path $finish | Out-Null
     if (-not $proxy.WaitForExit(120000)) { throw "Simulation replay timed out; see $dir\stderr.log" }
     if ($proxy.ExitCode -ne 0 -or -not (Test-Path $result)) { throw "Simulation replay failed; see $dir\stderr.log" }
-    $report['metricInstances'] = (Get-Content -LiteralPath $result -Raw | ConvertFrom-Json -AsHashtable)['metricInstances']
+    $resultData = Get-Content -LiteralPath $result -Raw -Encoding utf8 | ConvertFrom-Json
+    Set-JsonProperty $report 'metricInstances' $resultData.metricInstances
     Save-Report $report $reportPath
-    Get-Content $result
+    Get-Content $result -Encoding utf8
 } finally {
     if (-not $proxy.HasExited) { Stop-Process -Id $proxy.Id -Force }
     if ($null -eq $oldScale) { Remove-Item Env:DEMO_DURATION_SCALE -ErrorAction SilentlyContinue } else { $env:DEMO_DURATION_SCALE = $oldScale }

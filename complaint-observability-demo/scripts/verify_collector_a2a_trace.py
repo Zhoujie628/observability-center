@@ -35,6 +35,23 @@ def string_attribute(block, name):
     return match.group(1) if match else ""
 
 
+def parse_links(block):
+    marker = re.search(r"(?m)^\s*SpanLinks:\s*$", block)
+    if not marker:
+        return []
+    links_text = block[marker.end():]
+    links = []
+    matches = list(re.finditer(r"(?m)^\s*SpanLink #\d+\s*$", links_text))
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(links_text)
+        part = links_text[match.end():end]
+        link_trace = field(part, "Trace ID")
+        link_span = field(part, "Span ID")
+        if re.fullmatch(r"[0-9a-f]{32}", link_trace) and re.fullmatch(r"[0-9a-f]{16}", link_span):
+            links.append((link_trace, link_span))
+    return links
+
+
 def verify(path, run_id, scenario="success", isolated=False):
     text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
     services = [(m.start(), m.group(1)) for m in re.finditer(
@@ -46,10 +63,13 @@ def verify(path, run_id, scenario="success", isolated=False):
         end = records[index + 1].start() if index + 1 < len(records) else len(text)
         block = text[match.end():end]
         if match.group().startswith("Span"):
-            item = {name: field(block, name) for name in ("Trace ID", "Parent ID", "ID", "Name", "Kind", "Status code")}
-            item["eventKey"] = tuple(string_attribute(block, name) for name in (
+            links_marker = re.search(r"(?m)^\s*SpanLinks:\s*$", block)
+            head = block[:links_marker.start()] if links_marker else block
+            item = {name: field(head, name) for name in ("Trace ID", "Parent ID", "ID", "Name", "Kind", "Status code")}
+            item["eventKey"] = tuple(string_attribute(head, name) for name in (
                 "gen_ai.agent.a2a.streaming-event", "gen_ai.agent.a2a.task_id",
                 "gen_ai.agent.a2at.artifact.name", "gen_ai.agent.a2a.task.status.state"))
+            item["links"] = parse_links(block)
             service_index = bisect.bisect_right(service_offsets, match.start()) - 1
             item["service"] = services[service_index][1] if service_index >= 0 else ""
             if re.fullmatch(r"[0-9a-f]{32}", item["Trace ID"]) and re.fullmatch(r"[0-9a-f]{16}", item["ID"]):
@@ -65,12 +85,23 @@ def verify(path, run_id, scenario="success", isolated=False):
     trace_id, push_id, trace_association = webhook_logs[0]
     if trace_association != "matched":
         raise ValueError("webhook did not receive a matching sender trace context")
-    if isolated and {span["Trace ID"] for span in spans} != {trace_id}:
-        raise ValueError("isolated run contains spans in other traces")
     trace = [span for span in spans if span["Trace ID"] == trace_id]
     by_id = {span["ID"]: span for span in trace}
     if len(by_id) != len(trace):
         raise ValueError("duplicate span IDs in trace")
+    stream_entries = {(span["ID"], span["Kind"], span["service"])
+                      for span in trace if span["Name"] == "SendStreamingMessage"}
+    linked_stream_spans = [
+        span for span in spans
+        if span["Trace ID"] != trace_id
+        and span["Name"] in ("SendStreamingMessage-event", "SendStreamingMessage-end")
+        and any((link_trace == trace_id and (link_span, span["Kind"], span["service"]) in stream_entries)
+                for link_trace, link_span in span["links"])
+    ]
+    if isolated:
+        allowed = {(span["Trace ID"], span["ID"]) for span in trace} | {(span["Trace ID"], span["ID"]) for span in linked_stream_spans}
+        if any((span["Trace ID"], span["ID"]) not in allowed for span in spans):
+            raise ValueError("isolated run contains spans in other traces")
     expected_services = {"complaint-waimo", "complaint-transport", "complaint-west", "complaint-east"}
     if not expected_services.issubset({span["service"] for span in trace}):
         raise ValueError("not all four demo services appear in the trace")
@@ -115,8 +146,18 @@ def verify(path, run_id, scenario="success", isolated=False):
         raise ValueError("stream spans belong to unexpected services")
     counts = {}
     events_by_kind = {}
+    stream_candidates = trace + linked_stream_spans
     for stream in streams:
-        observed = [child for child in children[stream["ID"]] if child["Kind"] == stream["Kind"]]
+        observed = [
+            s for s in stream_candidates
+            if s["Name"] in ("SendStreamingMessage-event", "SendStreamingMessage-end")
+            and s["Kind"] == stream["Kind"]
+            and s["service"] == stream["service"]
+            and (
+                (s["Trace ID"] == trace_id and s["Parent ID"] == stream["ID"])
+                or (trace_id, stream["ID"]) in s["links"]
+            )
+        ]
         events = [child for child in observed if child["Name"] == "SendStreamingMessage-event"]
         ends = [child for child in observed if child["Name"] == "SendStreamingMessage-end"]
         if not events or len(ends) != 1:
@@ -127,11 +168,13 @@ def verify(path, run_id, scenario="success", isolated=False):
         counts[stream["Kind"]] = {"events": len(events), "ends": len(ends)}
     if events_by_kind["Client"] != events_by_kind["Server"]:
         raise ValueError("client and server stream events do not describe the same task and updates")
+    stream_ids = {stream["ID"] for stream in streams}
     all_stream_children = [s for s in trace if s["Name"] in ("SendStreamingMessage-event", "SendStreamingMessage-end")]
-    if any(s["Parent ID"] not in {stream["ID"] for stream in streams} for s in all_stream_children):
+    if any(s["Parent ID"] not in stream_ids and not any(lt == trace_id and ls in stream_ids for lt, ls in s["links"])
+           for s in all_stream_children):
         raise ValueError("orphan stream event/end span")
-    return {"runId": run_id, "traceId": trace_id, "spanCount": len(trace), "errorSpans": error_count, "a2aPairs": len(clients),
-            "streams": counts, "webhookLogMatchesPush": True}
+    return {"runId": run_id, "traceId": trace_id, "spanCount": len(trace), "linkedStreamSpans": len(linked_stream_spans),
+            "errorSpans": error_count, "a2aPairs": len(clients), "streams": counts, "webhookLogMatchesPush": True}
 
 
 if __name__ == "__main__":
