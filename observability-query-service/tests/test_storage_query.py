@@ -50,6 +50,45 @@ class StorageQueryTests(unittest.TestCase):
         self.assertIn({"term": {"attributes.run_id": "run-1"}}, requests[0][1]["query"]["bool"]["should"])
         self.assertEqual(len(requests), 1, "must not fall back to shared workflow id")
 
+    def test_metric_series_are_restricted_to_trace_instances_when_available(self):
+        task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000,
+                "metricServiceNames": ["complaint-waimo"]}
+        trace = {"resourceSpans": [{"resource": {"attributes": [
+            {"key": "service.name", "value": {"stringValue": "complaint-waimo"}},
+            {"key": "service.instance.id", "value": {"stringValue": "ours"}}]}}]}
+        series = [{"metric": {"service_name": "complaint-waimo", "instance": value}, "values": [[1, "1"]]}
+                  for value in ("ours", "other")]
+        with patch.object(self.repo, "trace", return_value=trace), \
+             patch.object(self.repo, "_prom_query_range", return_value=series):
+            result = self.repo.metrics(task, {"metric": "workflowCount"})
+        self.assertEqual(result["collection"]["scope"], "instance")
+        self.assertEqual([s["metric"]["instance"] for s in result["signals"][0]["series"]], ["ours"])
+
+    def test_metric_series_fall_back_when_instance_label_is_missing(self):
+        task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000,
+                "metricServiceNames": ["complaint-waimo"]}
+        trace = {"resourceSpans": [{"resource": {"attributes": [
+            {"key": "service.name", "value": {"stringValue": "complaint-waimo"}},
+            {"key": "service.instance.id", "value": {"stringValue": "ours"}}]}}]}
+        series = [{"metric": {"service_name": "complaint-waimo"}, "values": [[1, "1"]]}]
+        with patch.object(self.repo, "trace", return_value=trace), \
+             patch.object(self.repo, "_prom_query_range", return_value=series):
+            result = self.repo.metrics(task, {"metric": "workflowCount"})
+        self.assertEqual(result["collection"]["scope"], "service")
+        self.assertEqual(result["signals"][0]["series"], series)
+
+    def test_simulated_metric_window_ends_at_workflow_end(self):
+        task = {"startedAt": "2026-11-28T00:00:00Z", "durationMs": 7_200_000,
+                "timeMode": "simulated"}
+        start, end = self.repo._metric_window(task, {"windowMin": 5})
+        self.assertEqual(start.isoformat(), "2026-11-28T01:55:30+00:00")
+        self.assertEqual(end.isoformat(), "2026-11-28T02:00:30+00:00")
+        task["timeMode"] = "physical"
+        start, end = self.repo._metric_window(task, {"windowMin": 5})
+        self.assertEqual(end.isoformat(), "2026-11-28T00:05:00+00:00")
+
     def test_signals_query_three_backends(self):
         task = {"runId": "run-1", "workflowId": "w", "traceId": "abc", "spanCount": 1,
                 "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000, "metricServiceNames": ["complaint-waimo"]}
