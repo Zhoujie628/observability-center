@@ -58,7 +58,10 @@ def create_handler(service):
             elif self.is_signal_path(segments):
                 identifier, signal = segments[4], segments[5]
                 method = getattr(service, f"get_{signal}")
-                self.send_json_or_not_found(method(identifier, self.read_json_body()))
+                try:
+                    self.send_json_or_not_found(method(identifier, self.read_json_body()))
+                except (ValueError, TypeError, json.JSONDecodeError) as error:
+                    self.send_json(400, {"error": {"code": "INVALID_ARGUMENT", "message": str(error)}})
             else:
                 self.send_json(404, self.route_not_found())
 

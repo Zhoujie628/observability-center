@@ -28,7 +28,7 @@ mkdir -p "$demo_root/target"
 tmp=$(mktemp -d "$demo_root/target/simulated.XXXXXXXX")
 duration=1800
 [[ "$scenario" == mobile-fault ]] && duration=7200
-python3 "$script_dir/../simulated_telemetry.py" --port-file "$tmp/port" --finish-file "$tmp/finish" --result-file "$tmp/result" --target "${OTEL_ENDPOINT:-http://127.0.0.1:14317}" --duration "$duration" >"$tmp/stdout.log" 2>"$tmp/stderr.log" &
+python3 "$script_dir/../simulated_telemetry.py" --port-file "$tmp/port" --finish-file "$tmp/finish" --result-file "$tmp/result" --target "${OTEL_ENDPOINT:-http://127.0.0.1:14317}" --run-id "$run_id" --duration "$duration" >"$tmp/stdout.log" 2>"$tmp/stderr.log" &
 proxy=$!
 cleanup() { [[ -z "$proxy" ]] || kill "$proxy" 2>/dev/null || true; }
 trap cleanup EXIT
@@ -43,6 +43,7 @@ import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 report = json.loads(p.read_text(encoding='utf-8'))
 report['timeMode'] = 'simulated'
+report['isolatedMetricRunId'] = p.stem
 tmp = p.with_name(p.name + '.simulated.tmp')
 tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
 tmp.replace(p)
@@ -63,6 +64,7 @@ import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 report = json.loads(p.read_text(encoding='utf-8'))
 report['timeMode'] = 'simulated'
+report['isolatedMetricRunId'] = p.stem
 report['metricInstances'] = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))['metricInstances']
 tmp = p.with_name(p.name + '.simulated.tmp')
 tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
