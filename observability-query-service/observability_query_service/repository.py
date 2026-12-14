@@ -161,6 +161,7 @@ class WorkflowRepository:
         task["totalStepCount"] = len(steps) if not incomplete else None
         sides = {"client": {"input": None, "output": None}, "server": {"input": None, "output": None}}
         observed = False
+        entry_token_keys = set()
         for span in spans:
             if span.get("name") not in ("SendMessage", "SendStreamingMessage", "SubscribeToTask", "SendPushNotification", "GetExtendedAgentCard"):
                 continue
@@ -169,6 +170,28 @@ class WorkflowRepository:
                 continue
             values = attrs(span)
             for direction in ("input", "output"):
+                raw = values.get("gen_ai.usage." + direction + "_tokens")
+                try:
+                    number = int(raw)
+                    if number < 0 or isinstance(raw, bool):
+                        continue
+                except (TypeError, ValueError):
+                    continue
+                sides[side][direction] = (sides[side][direction] or 0) + number
+                observed = True
+                if span.get("spanId"):
+                    entry_token_keys.add((side, span.get("spanId"), direction))
+        for span in spans:
+            if span.get("name") != "SendStreamingMessage-end":
+                continue
+            side = {2: "server", 3: "client", "SPAN_KIND_SERVER": "server", "SPAN_KIND_CLIENT": "client"}.get(span.get("kind"))
+            if side is None:
+                continue
+            related_entry = (span.get("relatedTo") or {}).get("spanId")
+            values = attrs(span)
+            for direction in ("input", "output"):
+                if related_entry and (side, related_entry, direction) in entry_token_keys:
+                    continue
                 raw = values.get("gen_ai.usage." + direction + "_tokens")
                 try:
                     number = int(raw)
@@ -331,17 +354,21 @@ class WorkflowRepository:
         start, end = self._metric_window(task, query)
         services = "|".join(task["metricServiceNames"])
         labels = 'service_name=~"%s"' % services
+        use_run_id = bool(task.get("timeMode") == "simulated" and task.get("isolatedMetricRunId"))
+        if use_run_id:
+            labels += ',demo_run_id="%s"' % self._prom_escape(task["isolatedMetricRunId"])
         instances = {tuple(pair) for pair in task.get("metricInstances", [])
                      if isinstance(pair, list) and len(pair) == 2 and all(isinstance(value, str) for value in pair)}
-        try:
-            for resource in self.trace(task, {}).get("resourceSpans", []):
-                attrs = {item.get("key"): (item.get("value") or {}).get("stringValue")
-                         for item in (resource.get("resource") or {}).get("attributes", [])}
-                if attrs.get("service.name") and attrs.get("service.instance.id"):
-                    instances.add((attrs["service.name"], attrs["service.instance.id"]))
-        except SourceUnavailable:
-            pass
-        use_instances = bool(instances) and set(task["metricServiceNames"]).issubset({name for name, _ in instances})
+        if not use_run_id:
+            try:
+                for resource in self.trace(task, {}).get("resourceSpans", []):
+                    attrs = {item.get("key"): (item.get("value") or {}).get("stringValue")
+                             for item in (resource.get("resource") or {}).get("attributes", [])}
+                    if attrs.get("service.name") and attrs.get("service.instance.id"):
+                        instances.add((attrs["service.name"], attrs["service.instance.id"]))
+            except SourceUnavailable:
+                pass
+        use_instances = not use_run_id and bool(instances) and set(task["metricServiceNames"]).issubset({name for name, _ in instances})
         signals = []
         requested = query.get("metric")
         for key, metric in self.METRICS.items():
@@ -360,12 +387,13 @@ class WorkflowRepository:
                                         (series.get("metric") or {}).get("instance")) in instances]
         has_metric = any(signal["series"] for signal in signals)
         # workflowDuration：native 直方图聚合（classic _sum/_count 序列已不存在）。
-        # Instance identity prevents mixing concurrent short-lived roles when available;
+        # Instance or demo.run.id identity prevents mixing concurrent short-lived roles when available;
         # it does not prove that all exported metric samples reached the backend.
         wf_count, wf_sum = self._histogram_totals(signals, "workflowDuration")
+        scope = "run" if use_run_id else ("instance" if use_instances else "service")
         return {"runId": task["runId"], "workflowId": task["workflowId"],
                 "collection": {"from": start.isoformat(), "to": end.isoformat(),
-                               "scope": "instance" if use_instances else "service", "serviceNames": task["metricServiceNames"]},
+                               "scope": scope, "serviceNames": task["metricServiceNames"]},
                 "summary": {"workflowCount": self._last_value(signals, "workflowCount"),
                             "workflowDuration": {"avg": wf_sum / wf_count if wf_count else None,
                                                  "p95": None, "unit": "ms"},
@@ -425,6 +453,7 @@ class WorkflowRepository:
                 "startedAt": started_at.isoformat().replace("+00:00", "Z"), "durationMs": duration_ms,
                 "timeMode": report.get("timeMode", "physical"),
                 "metricInstances": report.get("metricInstances", []),
+                "isolatedMetricRunId": report.get("isolatedMetricRunId"),
                 "traceId": trace_id or "", "spanCount": trace.get("spanCount", 0),
                 "agents": agents,
                 "serviceName": self._report_service_name(report),
@@ -518,6 +547,10 @@ class WorkflowRepository:
             else:
                 end = start + timedelta(seconds=15) + window
         return start, end
+
+    @staticmethod
+    def _prom_escape(value):
+        return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
     def _prom_query_range(self, expression, start, end, step):
         params = urlencode({"query": expression, "start": start.isoformat(), "end": end.isoformat(), "step": step})

@@ -253,6 +253,47 @@ class StorageQueryTests(unittest.TestCase):
         self.assertEqual(result["automationRate"], 1 / 3)
         self.assertIsNone(WorkflowQueryService.aggregates([])["automationRate"])
 
+    def test_simulated_run_isolates_by_demo_run_id_and_escapes_promql(self):
+        task = {"runId": "sim-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-12-14T09:00:00Z", "durationMs": 1_800_000,
+                "timeMode": "simulated", "isolatedMetricRunId": 'run-"1"\\a',
+                "metricServiceNames": ["complaint-waimo"]}
+        calls = []
+        def query(expression, start, end, step):
+            calls.append((expression, start, end))
+            return [{"metric": {"service_name": "complaint-waimo"}, "values": [[1, "1"]]}]
+        with patch.object(self.repo, "_prom_query_range", side_effect=query):
+            out = self.repo.metrics(task, {"metric": "workflowCount", "windowMin": 5})
+        self.assertEqual(out["collection"]["scope"], "run")
+        self.assertIn('demo_run_id="run-\\"1\\"\\\\a"', calls[0][0])
+        self.assertEqual((calls[0][2] - calls[0][1]).total_seconds(), 300)
+        self.assertEqual(calls[0][2].isoformat(), "2026-12-14T09:30:30+00:00")
+
+    def test_summary_includes_late_streaming_end_tokens_without_double_counting(self):
+        def attr(key, value):
+            return {"key": key, "value": value}
+        spans = [
+            {"spanId": "root", "name": "workflow", "attributes": [
+                attr("gen_ai.agent.a2at.workflow.id", {"stringValue": "w"}),
+                attr("gen_ai.agent.a2at.workflow.automated", {"boolValue": True})]},
+            {"spanId": "entry1", "parentSpanId": "root", "name": "SendStreamingMessage", "kind": 2},
+            {"spanId": "end1", "name": "SendStreamingMessage-end", "kind": 2,
+             "relatedTo": {"traceId": "abc", "spanId": "entry1", "type": "span_link"},
+             "attributes": [
+                 attr("gen_ai.usage.input_tokens", {"intValue": "30"}),
+                 attr("gen_ai.usage.output_tokens", {"intValue": "12"})]},
+            {"spanId": "entry2", "parentSpanId": "root", "name": "SendStreamingMessage", "kind": 2,
+             "attributes": [attr("gen_ai.usage.input_tokens", {"intValue": "5"})]},
+            {"spanId": "end2", "name": "SendStreamingMessage-end", "kind": 2,
+             "relatedTo": {"traceId": "abc", "spanId": "entry2", "type": "span_link"},
+             "attributes": [attr("gen_ai.usage.input_tokens", {"intValue": "5"})]},
+        ]
+        task = {"traceId": "abc", "workflowId": "w"}
+        with patch.object(self.repo, "trace", return_value={"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}):
+            self.repo.enrich_workflow_summary(task)
+        self.assertEqual(task["tokens"]["server"]["input"], 35)
+        self.assertEqual(task["tokens"]["server"]["output"], 12)
+
 
 if __name__ == "__main__":
     unittest.main()
