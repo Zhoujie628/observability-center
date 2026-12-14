@@ -22,8 +22,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT_PATH = ROOT / "complaint-observability-demo" / "scripts" / "verify_collector_a2a_trace.py"
-SPEC = importlib.util.spec_from_file_location("verify_collector_a2a_trace", SCRIPT_PATH)
+SCRIPT_PATH = ROOT / "complaint-observability-demo" / "scripts" / "verify_telemetry.py"
+SPEC = importlib.util.spec_from_file_location("verify_telemetry", SCRIPT_PATH)
 VERIFIER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFIER)
 
@@ -166,7 +166,7 @@ class CollectorTraceVerifierTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = Path(tmp) / "collector.log"
             log_path.write_text(build_collector_log(), encoding="utf-8")
-            result = VERIFIER.verify(log_path, "run-123", scenario="success", isolated=True)
+            result = VERIFIER.verify_collector_log(log_path, "run-123", scenario="success", isolated=True)
             self.assertEqual(result["traceId"], SAMPLE_TRACE)
             self.assertEqual(result["linkedStreamSpans"], 4)
             self.assertEqual(result["streams"]["Client"], {"events": 1, "ends": 1})
@@ -186,7 +186,16 @@ Span #1
             log_path = Path(tmp) / "collector.log"
             log_path.write_text(build_collector_log(extra), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "other traces"):
-                VERIFIER.verify(log_path, "run-123", scenario="success", isolated=True)
+                VERIFIER.verify_collector_log(log_path, "run-123", scenario="success", isolated=True)
+
+    def test_cli_parser_supports_collector_log_and_stream_links(self):
+        parser = VERIFIER.build_parser()
+        args = parser.parse_args(["collector-log", "collector.log", "run-1", "--case", "diagnosis-failed", "--isolated"])
+        self.assertEqual(args.command, "collector-log")
+        self.assertTrue(args.isolated)
+        links = parser.parse_args(["stream-links", "run-1"])
+        self.assertEqual(links.command, "stream-links")
+        self.assertEqual(links.run_id, "run-1")
 
 
 if __name__ == "__main__":
