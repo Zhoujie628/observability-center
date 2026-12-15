@@ -222,7 +222,8 @@ final class HttpMockAgentServer implements AutoCloseable {
                             }
                         });
                 RequestHandler official = new org.a2aproject.sdk.extras.opentelemetry.server.OpenTelemetryRequestHandlerDecorator(
-                        requestHandler, observe.openTelemetry().getTracer("a2a-java")) { };
+                        requestHandler, observe.openTelemetry().getTracer("a2a-java"),
+                        observe.openTelemetry().getMeter("a2a-java")) { };
                 requestHandler = (RequestHandler) java.lang.reflect.Proxy.newProxyInstance(
                         RequestHandler.class.getClassLoader(), new Class<?>[] {RequestHandler.class}, (proxy, method, args) -> {
                             Map<String, String> headers = args != null && args.length > 1 && args[1] instanceof ServerCallContext ctx
