@@ -52,7 +52,9 @@ final class MockAgentRouter {
             String agentName, String agentVersion, String originatingOperation) throws java.io.IOException {
         String base = System.getProperty("demo.waimo.url", "http://127.0.0.1:9104");
         String url = System.getProperty("demo.diagnosis.webhook", base + "/callbacks/diagnosis");
-        new DiagnosisWebhookSender(java.net.URI.create(url), observe, agentName, agentVersion, originatingOperation).send(new DiagnosisCallbacks.Result(
+        Object extension = metadata.get("demo.extension.name");
+        new DiagnosisWebhookSender(java.net.URI.create(url), observe, agentName, agentVersion, originatingOperation,
+                extension instanceof String name ? name : null).send(new DiagnosisCallbacks.Result(
                 String.valueOf(metadata.get("demo.run_id")), String.valueOf(metadata.get("demo.task_id")),
                 result.getFailureCode() == null, result.getText() == null ? "" : result.getText(),
                 String.valueOf(metadata.get("demo.a2a_task_id")), String.valueOf(metadata.get("demo.a2a_context_id"))));
