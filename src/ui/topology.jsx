@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { agentLabel, listSeparator, t } from '../i18n';
 import { fmtMs } from '../lib/format';
 import { deriveAgentTopology, layerGraph } from '../services/agent-topology';
+import { isA2aProtocolSpan } from '../services/trace-metrics';
 
 /**
  * 协作拓扑图：分层 DAG 布局（层级由真实 span 跨 service 父子链推导）。
@@ -21,11 +22,15 @@ function shortNameOf(svc) {
     return first || svc;
 }
 
-/** service -> 该服务 spans 里出现过的 gen_ai.agent.name 集合（用于 token/步骤归属） */
+/** service -> 该服务的 Agent 名集合（token/步骤归属）。
+ *  CLIENT 协议 Span 上的 gen_ai.agent.name 是被调用的远端 Agent，不是发起方自己
+ *  （trace-metrics callerAgentOf 同口径），必须排除——否则被委派 Agent 的 token
+ *  会被加进发起方节点（如 waimo 节点 = WAIMO + Transport 的和）。 */
 function agentNamesOf(spans, svc) {
     const names = new Set();
     for (const s of spans) {
         if (s.service !== svc) continue;
+        if (s.kind === 'CLIENT' && isA2aProtocolSpan(s)) continue;
         const n = s.tags['gen_ai.agent.name'];
         if (n) names.add(n);
     }
