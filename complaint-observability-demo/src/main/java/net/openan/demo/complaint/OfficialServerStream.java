@@ -37,10 +37,68 @@ import org.a2aproject.sdk.spec.StreamingEventKind;
 /** Enriches event and completion spans created by the official server decorator. */
 final class OfficialServerStream {
     private static final ContextKey<State> STATE = ContextKey.named("demo.a2a.stream.observation");
+    private static final ContextKey<String> OUTCOME = ContextKey.named("demo.a2a.stream.outcome");
+
+    static Scope timeout() { return Context.current().with(OUTCOME, "timeout").makeCurrent(); }
+
+    static io.opentelemetry.api.metrics.Meter metricAdapter(io.opentelemetry.api.metrics.Meter meter) {
+        return new StreamMetricAdapter(meter, null);
+    }
+
+    static io.opentelemetry.api.metrics.Meter metricAdapter(io.opentelemetry.api.metrics.Meter meter, State state) {
+        return new StreamMetricAdapter(meter, state);
+    }
+
+    static String outcome() { return Context.current().get(OUTCOME); }
+    static Scope cancellation() {
+        return Context.current().with(OUTCOME, outcome() == null ? "cancelled" : outcome()).makeCurrent();
+    }
     private OfficialServerStream() { }
 
     static final class State {
+        private Runnable pendingMetric;
+        private String httpOutcome;
+        private boolean metricRecorded;
+        private final boolean waitForHttp;
+
+        State() { this(false); }
+        State(boolean waitForHttp) { this.waitForHttp = waitForHttp; }
+        synchronized void metric(java.util.function.Consumer<String> record) {
+            if (!waitForHttp) { record.accept(null); return; }
+            if (metricRecorded || pendingMetric != null) return;
+            pendingMetric = () -> record.accept(httpOutcome);
+            flushMetric();
+        }
+        synchronized void finishHttp(String outcome) {
+            if (httpOutcome != null) return;
+            httpOutcome = outcome;
+            flushMetric();
+        }
+        private void flushMetric() {
+            if (httpOutcome != null && pendingMetric != null && !metricRecorded) {
+                metricRecorded = true;
+                Runnable record = pendingMetric;
+                pendingMetric = null;
+                record.run();
+            }
+        }
         private final AtomicReference<Map<String, ?>> usage = new AtomicReference<>(Map.of());
+        private final AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+        private final AtomicReference<String> cancellationReason = new AtomicReference<>();
+        void bind(Flow.Subscription value) {
+            subscription.set(value);
+            String reason = cancellationReason.get();
+            if (reason != null) cancelSubscription(value, reason);
+        }
+        String cancelReason() { return cancellationReason.get(); }
+        void cancel(String reason) {
+            if (!cancellationReason.compareAndSet(null, reason)) return;
+            Flow.Subscription value = subscription.get();
+            if (value != null) cancelSubscription(value, reason);
+        }
+        private void cancelSubscription(Flow.Subscription value, String reason) {
+            try (var scope = Context.current().with(OUTCOME, reason).makeCurrent()) { value.cancel(); }
+        }
         Scope makeCurrent() { return Context.current().with(STATE, this).makeCurrent(); }
     }
 
@@ -57,15 +115,18 @@ final class OfficialServerStream {
             private final AtomicReference<EventKind> last = new AtomicReference<>();
             private final AtomicBoolean terminated = new AtomicBoolean();
             @Override public void onSubscribe(Flow.Subscription subscription) {
-                downstream.onSubscribe(new Flow.Subscription() {
+                Flow.Subscription managed = new Flow.Subscription() {
                     @Override public void request(long n) { subscription.request(n); }
                     @Override public void cancel() {
                         if (!terminated.compareAndSet(false, true)) return;
-                        try (var scope = A2AStreamCancellation.makeCurrent(extension instanceof String name ? name : null)) {
+                        try (var reason = cancellation();
+                             var scope = A2AStreamCancellation.makeCurrent(extension instanceof String name ? name : null)) {
                             subscription.cancel();
                         }
                     }
-                });
+                };
+                state.bind(managed);
+                downstream.onSubscribe(managed);
             }
             @Override public void onNext(StreamingEventKind value) {
                 if (terminated.get()) return;
