@@ -87,6 +87,71 @@ class StreamDisconnectAndAsyncProofTest {
     }
 
     @Test
+    void clientHalfCloseStillReceivesStream() throws Exception {
+        try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             var pool = Executors.newSingleThreadExecutor()) {
+            var done = pool.submit(() -> {
+                try (var socket = server.accept()) {
+                    Flow.Publisher<String> publisher = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                        boolean sent;
+                        @Override public void request(long n) {
+                            if (!sent) { sent = true; subscriber.onNext("half-close-ok"); subscriber.onComplete(); }
+                        }
+                        @Override public void cancel() { }
+                    });
+                    HttpMockAgentServer.writeStreamingResponse(socket.getOutputStream(),
+                            new RestHandler.HTTPRestStreamingResponse(publisher), 2, TimeUnit.SECONDS);
+                }
+                return null;
+            });
+            try (var client = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort())) {
+                client.shutdownOutput();
+                String body = new String(client.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                assertTrue(body.contains("data: half-close-ok"));
+            }
+            done.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void idleDisconnectedPeerIsOnlyObservedAtTimeout() throws Exception {
+        try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             var pool = Executors.newSingleThreadExecutor()) {
+            var subscribed = new CountDownLatch(1);
+            var result = pool.submit(() -> {
+                try (var socket = server.accept()) {
+                    Flow.Publisher<String> silent = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                        @Override public void request(long n) { subscribed.countDown(); }
+                        @Override public void cancel() { }
+                    });
+                    try {
+                        HttpMockAgentServer.writeStreamingResponse(socket.getOutputStream(),
+                                new RestHandler.HTTPRestStreamingResponse(silent), 1, TimeUnit.SECONDS);
+                        return "completed";
+                    } catch (IOException error) { return error.getMessage(); }
+                }
+            });
+            try (var client = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort())) {
+                assertTrue(subscribed.await(5, TimeUnit.SECONDS));
+                client.setSoLinger(true, 0);
+            }
+            assertEquals("A2A stream timed out", result.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void failedResponseHeadersDoNotSubscribeToOfficialStream() {
+        var subscribed = new AtomicBoolean();
+        Flow.Publisher<String> publisher = subscriber -> subscribed.set(true);
+        OutputStream failing = new OutputStream() {
+            @Override public void write(int value) throws IOException { throw new IOException("synthetic header write failure"); }
+        };
+        assertThrows(IOException.class, () -> HttpMockAgentServer.writeStreamingResponse(failing,
+                new RestHandler.HTTPRestStreamingResponse(publisher), 1, TimeUnit.SECONDS));
+        assertFalse(subscribed.get());
+    }
+
+    @Test
     void realClientDisconnectMidStreamMarksServerCancellationEndSpan() throws Exception {
         verifyServerStream("disconnect");
     }
