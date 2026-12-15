@@ -507,7 +507,7 @@ export const zh = {
     'rs.mv.wf24hTitle': '近 24h · 同类型工作流耗时',
     'rs.mv.wf24hLoading': '正在查询近 24h…',
     'rs.mv.wf24hEmpty': '近 24h 无本类型观测。',
-    'rs.mv.wf24hStats': '执行 {n} 次 · 平均 {avg} ms',
+    'rs.mv.wf24hStats': '执行 {n} 次 · 平均 {avg} s',
     'rs.mv.wfStatus.running': '运行中',
     'rs.mv.wfCnt24hTitle': '近 24h · 所有类型工作流状态数量分布',
     'rs.mv.wfCnt24hEmpty': '近 24h 无工作流观测。',

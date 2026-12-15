@@ -511,7 +511,7 @@ export function dimTabLabel(metric, label) {
 
 /** 桶列头：下边界显示层取整（数据不动，设计 §4.2）。 */
 export function bucketHeader(lower) {
-    const num = lower >= 10000 ? `${Math.round(lower / 1000)}k` : lower >= 100 ? Math.round(lower) : Math.round(lower * 10) / 10;
+    const num = lower >= 10000 ? `${Math.round(lower / 1000)}k` : lower >= 100 ? Math.round(lower) : lower >= 1 ? Math.round(lower * 10) / 10 : Number(lower.toPrecision(3));
     return `≥${num}`;
 }
 
@@ -522,7 +522,7 @@ const MAX_COLS = 10;
  * 显示网格：bucketGridCells（min-scale 归并）之上逐级粗化。
  * 粗化 = 格宽 ×2（native 网格族降一档，2^(k/32) 与 2^(k/16) 边界嵌套），
  * 归并即相邻格计数相加——无损、确定性、跨 run 稳定。
- * 条件 = 列数超上限，或相邻列显示标签重复：bucketHeader 是绝对取整粒度（<100 保留 1 位小数），
+ * 条件 = 列数超上限，或相邻列显示标签重复：bucketHeader 是绝对取整粒度（小于 1 时保留 3 位有效数字），
  * 而桶下界是等比数列；数据集中时桶距小于取整粒度，多个真实不同的下界会显示成同一个数
  * （如 ≥0.2 ×4），此时继续翻倍桶距直到标签互不相同。
  */
