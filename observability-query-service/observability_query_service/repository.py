@@ -204,6 +204,16 @@ class WorkflowRepository:
         if observed:
             task["tokens"] = {"client": sides["client"], "server": sides["server"],
                               "scope": "observed_trace_spans", "partial": True}
+        try:
+            metric_tokens = self._metric_token_total(task)
+            if metric_tokens > 0:
+                if not task.get("tokens"):
+                    task["tokens"] = {"client": {"input": 0, "output": 0},
+                                      "server": {"input": 0, "output": 0},
+                                      "scope": "observed_trace_spans", "partial": True}
+                task["tokens"]["metricTokens"] = metric_tokens
+        except SourceUnavailable:
+            pass
         task["summaryStatus"] = "partial" if incomplete or task["automated"] is None else "ready"
 
     def trace(self, task, options):
@@ -558,6 +568,31 @@ class WorkflowRepository:
         if payload.get("status") != "success":
             raise SourceUnavailable("Prometheus query failed: " + str(payload.get("error", "unknown error")))
         return payload.get("data", {}).get("result", [])
+
+    def _metric_token_total(self, task):
+        """LLM inference token total from Prometheus, reusing metrics() for
+        instance filtering so only this run's series are counted. Returns 0
+        when Prometheus is unavailable or has no data."""
+        if not task.get("startedAt"):
+            return 0
+        if not task.get("metricServiceNames") and not task.get("serviceName"):
+            return 0
+        try:
+            met = self.metrics(task, {"windowMin": 0, "step": "15s"})
+            total = 0
+            for sg in met.get("signals", []):
+                if sg.get("name") not in ("inputTokens", "outputTokens"):
+                    continue
+                for ser in sg.get("series", []):
+                    vals = ser.get("values", [])
+                    if vals:
+                        try:
+                            total += float(vals[-1][1])
+                        except (ValueError, IndexError):
+                            pass
+            return int(total) if total > 0 else 0
+        except SourceUnavailable:
+            return 0
 
     def _request_json(self, url, body=None):
         data = None if body is None else json.dumps(body).encode("utf-8")
