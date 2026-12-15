@@ -140,6 +140,48 @@ class StreamDisconnectAndAsyncProofTest {
     }
 
     @Test
+    void heartbeatDetectsIdleResetWithoutMisclassifyingHalfClose() throws Exception {
+        String previous = System.getProperty("demo.stream.heartbeat.ms");
+        System.setProperty("demo.stream.heartbeat.ms", "100");
+        try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             var pool = Executors.newSingleThreadExecutor()) {
+            var subscribed = new CountDownLatch(1);
+            var cancelled = new AtomicBoolean();
+            var result = pool.submit(() -> {
+                try (var socket = server.accept()) {
+                    Flow.Publisher<String> silent = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                        @Override public void request(long n) { subscribed.countDown(); }
+                        @Override public void cancel() { cancelled.set(true); }
+                    });
+                    try {
+                        HttpMockAgentServer.writeStreamingResponse(socket.getOutputStream(),
+                                new RestHandler.HTTPRestStreamingResponse(silent), 5, TimeUnit.SECONDS);
+                        return "completed";
+                    } catch (IOException error) { return error.getMessage(); }
+                }
+            });
+            try (var client = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort())) {
+                client.setSoTimeout(2000);
+                assertTrue(subscribed.await(2, TimeUnit.SECONDS));
+                client.shutdownOutput();
+                var reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+                String line; boolean sawHeartbeat = false;
+                while ((line = reader.readLine()) != null) {
+                    if (line.equals(": keepalive")) { sawHeartbeat = true; break; }
+                }
+                assertTrue(sawHeartbeat);
+                assertFalse(cancelled.get());
+                client.setSoLinger(true, 0);
+            }
+            assertEquals("A2A stream failed", result.get(3, TimeUnit.SECONDS));
+            assertTrue(cancelled.get());
+        } finally {
+            if (previous == null) System.clearProperty("demo.stream.heartbeat.ms");
+            else System.setProperty("demo.stream.heartbeat.ms", previous);
+        }
+    }
+
+    @Test
     void failedResponseHeadersDoNotSubscribeToOfficialStream() {
         var subscribed = new AtomicBoolean();
         Flow.Publisher<String> publisher = subscriber -> subscribed.set(true);

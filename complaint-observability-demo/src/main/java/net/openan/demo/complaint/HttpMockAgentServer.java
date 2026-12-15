@@ -523,49 +523,94 @@ final class HttpMockAgentServer implements AutoCloseable {
                 + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1));
         output.flush();
-        java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
-        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Flow.Subscription> active = new java.util.concurrent.atomic.AtomicReference<>();
-        response.getPublisher().subscribe(new java.util.concurrent.Flow.Subscriber<String>() {
-            private java.util.concurrent.Flow.Subscription subscription;
-            @Override public void onSubscribe(java.util.concurrent.Flow.Subscription value) {
-                subscription = value;
-                active.set(value);
-                value.request(1);
-            }
-            @Override public void onNext(String value) {
+        var finished = new java.util.concurrent.CountDownLatch(1);
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var active = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Flow.Subscription>();
+        var terminal = new java.util.concurrent.atomic.AtomicBoolean();
+        Object writeLock = new Object();
+        var heartbeat = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "a2a-sse-heartbeat");
+            thread.setDaemon(true);
+            return thread;
+        });
+        long heartbeatMs = Long.getLong("demo.stream.heartbeat.ms", 15000L);
+        if (heartbeatMs <= 0) throw new IllegalArgumentException("demo.stream.heartbeat.ms must be positive");
+        Runnable heartbeatWrite = () -> {
+            synchronized (writeLock) {
+                if (terminal.get()) return;
                 try {
-                    for (String line : value.split("\\R", -1)) {
-                        output.write(("data: " + line + "\n").getBytes(StandardCharsets.UTF_8));
-                    }
-                    output.write('\n');
+                    output.write(": keepalive\n\n".getBytes(StandardCharsets.UTF_8));
                     output.flush();
-                    subscription.request(1);
                 } catch (IOException error) {
-                    failure.set(error);
+                    if (!terminal.compareAndSet(false, true)) return;
+                    failure.compareAndSet(null, error);
                     if (streamState != null) streamState.cancel("cancelled");
-                    subscription.cancel();
+                    var subscription = active.get();
+                    if (subscription != null) subscription.cancel();
                     finished.countDown();
                 }
             }
-            @Override public void onError(Throwable error) { failure.set(error); finished.countDown(); }
-            @Override public void onComplete() { finished.countDown(); }
-        });
+        };
         try {
-            if (!finished.await(timeout, unit)) {
-                try (var reason = OfficialServerStream.timeout()) {
-                    if (streamState != null) streamState.cancel("timeout");
+            heartbeat.scheduleWithFixedDelay(heartbeatWrite, heartbeatMs, heartbeatMs, TimeUnit.MILLISECONDS);
+            response.getPublisher().subscribe(new java.util.concurrent.Flow.Subscriber<String>() {
+                private java.util.concurrent.Flow.Subscription subscription;
+                @Override public void onSubscribe(java.util.concurrent.Flow.Subscription value) {
+                    subscription = value;
+                    active.set(value);
+                    if (terminal.get()) value.cancel(); else value.request(1);
+                }
+                @Override public void onNext(String value) {
+                    try {
+                        synchronized (writeLock) {
+                            if (terminal.get()) return;
+                            for (String line : value.split("\\R", -1)) {
+                                output.write(("data: " + line + "\n").getBytes(StandardCharsets.UTF_8));
+                            }
+                            output.write('\n');
+                            output.flush();
+                        }
+                        if (!terminal.get()) subscription.request(1);
+                    } catch (IOException error) {
+                        if (!terminal.compareAndSet(false, true)) return;
+                        failure.compareAndSet(null, error);
+                        if (streamState != null) streamState.cancel("cancelled");
+                        subscription.cancel();
+                        finished.countDown();
+                    }
+                }
+                @Override public void onError(Throwable error) {
+                    if (terminal.compareAndSet(false, true)) { failure.set(error); finished.countDown(); }
+                }
+                @Override public void onComplete() {
+                    if (terminal.compareAndSet(false, true)) finished.countDown();
+                }
+            });
+            try {
+                if (!finished.await(timeout, unit)) {
+                    if (terminal.compareAndSet(false, true)) {
+                        try (var reason = OfficialServerStream.timeout()) {
+                            if (streamState != null) streamState.cancel("timeout");
+                            if (active.get() != null) active.get().cancel();
+                        }
+                        throw new IOException("A2A stream timed out");
+                    }
+                    // The winning callback may not have published its failure yet.
+                    finished.await();
+                }
+            } catch (InterruptedException error) {
+                if (terminal.compareAndSet(false, true)) {
+                    if (streamState != null) streamState.cancel("cancelled");
                     if (active.get() != null) active.get().cancel();
                 }
-                throw new IOException("A2A stream timed out");
+                Thread.currentThread().interrupt();
+                throw new IOException("A2A stream interrupted", error);
             }
-        } catch (InterruptedException error) {
-            if (streamState != null) streamState.cancel("cancelled");
-            if (active.get() != null) active.get().cancel();
-            Thread.currentThread().interrupt();
-            throw new IOException("A2A stream interrupted", error);
+            if (failure.get() != null) throw new IOException("A2A stream failed", failure.get());
+        } finally {
+            terminal.set(true);
+            heartbeat.shutdownNow();
         }
-        if (failure.get() != null) throw new IOException("A2A stream failed", failure.get());
     }
 
     private static String reason(int status) {
