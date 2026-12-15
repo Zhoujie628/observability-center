@@ -109,6 +109,8 @@ final class OfficialServerStream {
 
     static Flow.Publisher<StreamingEventKind> wrap(Flow.Publisher<StreamingEventKind> upstream,
             Observability observe, AgentCard card, MessageSendParams request, State state) {
+        Object extension = request != null && request.message() != null && request.message().metadata() != null
+                ? request.message().metadata().get("demo.extension.name") : null;
         return downstream -> upstream.subscribe(new Flow.Subscriber<>() {
             private final AtomicReference<EventKind> last = new AtomicReference<>();
             private final AtomicBoolean terminated = new AtomicBoolean();
@@ -117,7 +119,10 @@ final class OfficialServerStream {
                     @Override public void request(long n) { subscription.request(n); }
                     @Override public void cancel() {
                         if (!terminated.compareAndSet(false, true)) return;
-                        try (var reason = cancellation(); var scope = A2AStreamCancellation.makeCurrent()) { subscription.cancel(); }
+                        try (var reason = cancellation();
+                             var scope = A2AStreamCancellation.makeCurrent(extension instanceof String name ? name : null)) {
+                            subscription.cancel();
+                        }
                     }
                 };
                 state.bind(managed);
@@ -128,8 +133,9 @@ final class OfficialServerStream {
                 if (value instanceof EventKind event) {
                     last.set(event);
                     RestorationStreams.linkSource(event);
-                    observe.enrichA2ASpan(Span.current(), "SendStreamingMessage-event",
-                            A2AObservationAttributes.streamingEvent(card, request, event));
+                    Map<String, Object> attrs = new LinkedHashMap<>(A2AObservationAttributes.streamingEvent(card, request, event));
+                    if (extension instanceof String name && !name.isBlank()) attrs.put("extension.name", name);
+                    observe.enrichA2ASpan(Span.current(), "SendStreamingMessage-event", attrs);
                 }
                 downstream.onNext(value);
             }
@@ -137,6 +143,7 @@ final class OfficialServerStream {
                 if (!terminated.compareAndSet(false, true)) return;
                 Map<String, Object> attrs = new LinkedHashMap<>();
                 attrs.putAll(state.usage.get());
+                if (extension instanceof String name && !name.isBlank()) attrs.put("extension.name", name);
                 attrs.put("operation.name", "SendStreamingMessage");
                 attrs.put("error.type", error.getClass().getName());
                 observe.enrichA2ASpan(Span.current(), "SendStreamingMessage-end", attrs);
@@ -146,6 +153,7 @@ final class OfficialServerStream {
                 if (!terminated.compareAndSet(false, true)) return;
                 Map<String, Object> attrs = new LinkedHashMap<>();
                 attrs.putAll(state.usage.get());
+                if (extension instanceof String name && !name.isBlank()) attrs.put("extension.name", name);
                 attrs.put("operation.name", "SendStreamingMessage");
                 if (last.get() != null) attrs.put("response", A2AObservationAttributes.response(last.get()));
                 observe.enrichA2ASpan(Span.current(), "SendStreamingMessage-end", attrs);

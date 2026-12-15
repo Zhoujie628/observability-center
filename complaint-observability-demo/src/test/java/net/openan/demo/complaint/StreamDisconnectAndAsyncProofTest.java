@@ -80,6 +80,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class StreamDisconnectAndAsyncProofTest {
 
+    @Test
+    void webhookSpanRecordsOnlySuppliedExtension() throws Exception {
+        var exported = InMemorySpanExporter.create();
+        try (var tp = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exported)).build()) {
+            var observe = newObservability(OpenTelemetrySdk.builder().setTracerProvider(tp).build());
+            var callbacks = new DiagnosisCallbacks();
+            callbacks.expect("run-push", "task-push", java.time.Duration.ofSeconds(5));
+            try (var server = HttpMockAgentServer.start("WAIMO Complaint Agent", null, 0, null, null, callbacks)) {
+                var sender = new DiagnosisWebhookSender(java.net.URI.create(server.url() + "/callbacks/diagnosis"),
+                        observe, "agent", "1", "SendMessage", "task-t");
+                sender.send(new DiagnosisCallbacks.Result("run-push", "task-push", true, "done", "a2a-task", "ctx"));
+            }
+            var span = exported.getFinishedSpanItems().stream()
+                    .filter(item -> item.getName().equals("SendPushNotification")).findFirst().orElseThrow();
+            assertEquals("task-t", span.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")));
+        }
+    }
+
     private static Observability newObservability(OpenTelemetry otel) throws Exception {
         var ctor = Observability.class.getDeclaredConstructor(OpenTelemetry.class);
         ctor.setAccessible(true);
@@ -332,11 +350,14 @@ class StreamDisconnectAndAsyncProofTest {
             try {
                 pool.submit(() -> {
                     try (Socket conn = serverSocket.accept()) {
+                        var request = MessageSendParams.builder().message(Message.builder().messageId("disconnect")
+                                .role(Message.Role.ROLE_USER).parts(List.of(new TextPart("synthetic")))
+                                .metadata(Map.of("demo.extension.name", "notification-t")).build()).build();
                         var stream = OfficialServerStream.wrap(
                                 official.onMessageSendStream(
-                                        FailureConcurrencyProofTest.request("disconnect"),
+                                        request,
                                         new ServerCallContext(null, new HashMap<>(), Set.of())),
-                                observe, card, FailureConcurrencyProofTest.request("disconnect"),
+                                observe, card, request,
                                 new OfficialServerStream.State());
                         Flow.Publisher<String> sse = downstream -> stream.subscribe(new Flow.Subscriber<>() {
                             @Override public void onSubscribe(Flow.Subscription s) { downstream.onSubscribe(s); }
@@ -393,6 +414,10 @@ class StreamDisconnectAndAsyncProofTest {
             assertEquals("notification-t", entry.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")));
             assertEquals(mode.equals("error") ? StatusCode.ERROR : StatusCode.OK, end.getStatus().getStatusCode());
             assertEquals(!mode.equals("error") ? Boolean.TRUE : null, end.getAttributes().get(AttributeKey.booleanKey("a2a.stream.cancelled")));
+            assertEquals("notification-t", end.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")));
+            assertTrue(spans.stream().filter(s -> s.getName().equals("SendStreamingMessage-event"))
+                    .anyMatch(s -> "notification-t".equals(s.getAttributes().get(
+                            AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")))));
             assertEquals("SendStreamingMessage", end.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2a.operation.name")));
             assertTrue(end.getLinks().stream().anyMatch(link -> link.getSpanContext().getSpanId().equals(entry.getSpanId())));
             var metric = metrics.collectAllMetrics().stream().filter(m -> m.getName().equals("gen_ai.agent.a2a.streaming.duration")).findFirst().orElseThrow();
