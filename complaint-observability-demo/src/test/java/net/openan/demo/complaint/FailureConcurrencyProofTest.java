@@ -73,6 +73,39 @@ class FailureConcurrencyProofTest {
    });
   }
  }
+ @Test void officialMeasurementWaitsForHttpOutcomeInEitherOrder() throws Exception {
+  var reader=InMemoryMetricReader.create();
+  try(var metrics=SdkMeterProvider.builder().registerMetricReader(reader).build(); var pool=Executors.newFixedThreadPool(2)) {
+   for(int i=0;i<100;i++) {
+    var state=new OfficialServerStream.State(true);
+    var histogram=OfficialServerStream.metricAdapter(metrics.get("race-http"),state)
+        .histogramBuilder("gen_ai.agent.a2a.streaming.duration").setUnit("s").build();
+    var barrier=new CyclicBarrier(2);
+    var measurement=pool.submit(()->{try {barrier.await(); histogram.record(1.0);} catch(Exception e){throw new RuntimeException(e);}});
+    var failedWrite=pool.submit(()->{try {barrier.await(); state.finishHttp("cancelled");} catch(Exception e){throw new RuntimeException(e);}});
+    measurement.get(5,TimeUnit.SECONDS); failedWrite.get(5,TimeUnit.SECONDS);
+    state.finishHttp("completed");
+   }
+   var duration=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2a.streaming.duration")).findFirst().orElseThrow();
+   var points=duration.getHistogramData().getPoints(); assertEquals(1,points.size());
+   var point=points.iterator().next(); assertEquals(100,point.getCount());
+   assertEquals("cancelled",point.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome")));
+  }
+ }
+ @Test void upstreamCompletionCannotCommitBeforeHttpWriteFailure() {
+  var reader=InMemoryMetricReader.create();
+  try(var metrics=SdkMeterProvider.builder().registerMetricReader(reader).build()) {
+   var state=new OfficialServerStream.State(true);
+   var histogram=OfficialServerStream.metricAdapter(metrics.get("ordered-http"),state)
+       .histogramBuilder("gen_ai.agent.a2a.streaming.duration").setUnit("s").build();
+   histogram.record(2.0);
+   assertTrue(reader.collectAllMetrics().isEmpty());
+   state.finishHttp("cancelled");
+   var point=reader.collectAllMetrics().iterator().next().getHistogramData().getPoints().iterator().next();
+   assertEquals(1,point.getCount()); assertEquals(2.0,point.getSum());
+   assertEquals("cancelled",point.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome")));
+  }
+ }
  @Test void cancellationBeforeSubscriptionIsDeliveredOnce() {
   var state=new OfficialServerStream.State(); var calls=new AtomicInteger(); var reason=new AtomicReference<String>();
   state.cancel("timeout");

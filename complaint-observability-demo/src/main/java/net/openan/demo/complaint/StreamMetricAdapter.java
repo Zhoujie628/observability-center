@@ -38,8 +38,9 @@ final class StreamMetricAdapter implements Meter {
     private static final AttributeKey<String> OUTCOME = AttributeKey.stringKey("a2a.stream.outcome");
     private static final AttributeKey<String> ERROR = AttributeKey.stringKey("error.type");
     private final Meter delegate;
+    private final OfficialServerStream.State state;
 
-    StreamMetricAdapter(Meter delegate) { this.delegate = delegate; }
+    StreamMetricAdapter(Meter delegate, OfficialServerStream.State state) { this.delegate = delegate; this.state = state; }
     @Override public LongCounterBuilder counterBuilder(String name) { return delegate.counterBuilder(name); }
     @Override public LongUpDownCounterBuilder upDownCounterBuilder(String name) { return delegate.upDownCounterBuilder(name); }
     @Override public DoubleGaugeBuilder gaugeBuilder(String name) { return delegate.gaugeBuilder(name); }
@@ -63,11 +64,16 @@ final class StreamMetricAdapter implements Meter {
                     @Override public void record(double value) { record(value, Attributes.empty()); }
                     @Override public void record(double value, Attributes attrs) { record(value, attrs, Context.current()); }
                     @Override public void record(double value, Attributes attrs, Context context) {
-                        String outcome = OfficialServerStream.outcome();
-                        if (outcome == null) outcome = attrs.get(ERROR) == null ? "completed" : "error";
-                        var result = attrs.toBuilder().put(OUTCOME, outcome);
-                        if (outcome.equals("timeout")) result.put(ERROR, "timeout");
-                        histogram.record(value, result.build(), context);
+                        String upstreamOutcome = OfficialServerStream.outcome();
+                        if (upstreamOutcome == null) upstreamOutcome = attrs.get(ERROR) == null ? "completed" : "error";
+                        final String upstream = upstreamOutcome;
+                        java.util.function.Consumer<String> record = httpOutcome -> {
+                            String outcome = httpOutcome == null || httpOutcome.equals("completed") ? upstream : httpOutcome;
+                            var result = attrs.toBuilder().put(OUTCOME, outcome);
+                            if (outcome.equals("timeout")) result.put(ERROR, "timeout");
+                            histogram.record(value, result.build(), context);
+                        };
+                        if (state == null) record.accept(null); else state.metric(record);
                     }
                 };
             }

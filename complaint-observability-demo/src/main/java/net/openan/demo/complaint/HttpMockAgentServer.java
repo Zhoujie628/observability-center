@@ -221,8 +221,9 @@ final class HttpMockAgentServer implements AutoCloseable {
                                 span.attributes(values);
                             }
                         });
+                RequestHandler enriched = requestHandler;
                 RequestHandler official = new org.a2aproject.sdk.extras.opentelemetry.server.OpenTelemetryRequestHandlerDecorator(
-                        requestHandler, observe.openTelemetry().getTracer("a2a-java"),
+                        enriched, observe.openTelemetry().getTracer("a2a-java"),
                         OfficialServerStream.metricAdapter(observe.openTelemetry().getMeter("a2a-java"))) { };
                 requestHandler = (RequestHandler) java.lang.reflect.Proxy.newProxyInstance(
                         RequestHandler.class.getClassLoader(), new Class<?>[] {RequestHandler.class}, (proxy, method, args) -> {
@@ -235,7 +236,13 @@ final class HttpMockAgentServer implements AutoCloseable {
                                         ? (args[1] instanceof ServerCallContext ctx && ctx.getState() != null && ctx.getState().get("demo.stream.state") instanceof OfficialServerStream.State state
                                             ? state : new OfficialServerStream.State()) : null;
                                 try (var streamScope = streamState == null ? null : streamState.makeCurrent()) {
-                                    try { result = method.invoke(instrument ? official : raw, args); }
+                                    RequestHandler target = instrument ? official : raw;
+                                    if (streamState != null) {
+                                        target = new org.a2aproject.sdk.extras.opentelemetry.server.OpenTelemetryRequestHandlerDecorator(
+                                                enriched, observe.openTelemetry().getTracer("a2a-java"),
+                                                OfficialServerStream.metricAdapter(observe.openTelemetry().getMeter("a2a-java"), streamState)) { };
+                                    }
+                                    try { result = method.invoke(target, args); }
                                     catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
                                 }
                                 if (instrument && "onMessageSendStream".equals(method.getName()) && result instanceof java.util.concurrent.Flow.Publisher<?> publisher) {
@@ -332,12 +339,22 @@ final class HttpMockAgentServer implements AutoCloseable {
             Socket socket, RestHandler restHandler, Runnable shutdownHandler, DiagnosisCallbacks callbacks) {
         try (Socket connection = socket) {
             Request request = readRequest(connection.getInputStream());
-            var streamState = new OfficialServerStream.State();
+            var streamState = new OfficialServerStream.State(true);
+            if (Boolean.getBoolean("demo.stream.socket.debug") && "/message:stream".equals(URI.create(request.target()).getPath())) {
+                LOGGER.info("A2A_STREAM_SOCKET path={} local={} remote={} time={}", request.target(),
+                        connection.getLocalSocketAddress(), connection.getRemoteSocketAddress(), java.time.Instant.now());
+            }
             RestHandler.HTTPRestResponse response = dispatch(request, restHandler, shutdownHandler, callbacks, streamState);
             if (response instanceof RestHandler.HTTPRestStreamingResponse streaming) {
                 long timeout = Long.parseLong(System.getenv().getOrDefault("DEMO_STREAM_TIMEOUT_SECONDS", Long.toString(STREAM_TIMEOUT_SECONDS)));
                 if (timeout <= 0) throw new IllegalArgumentException("DEMO_STREAM_TIMEOUT_SECONDS must be positive");
-                writeStreamingResponse(connection.getOutputStream(), streaming, timeout, TimeUnit.SECONDS, streamState);
+                try {
+                    writeStreamingResponse(connection.getOutputStream(), streaming, timeout, TimeUnit.SECONDS, streamState);
+                    streamState.finishHttp("completed");
+                } catch (IOException error) {
+                    streamState.finishHttp(streamState.cancelReason() == null ? "error" : streamState.cancelReason());
+                    throw error;
+                }
             } else writeResponse(connection.getOutputStream(), response);
         } catch (Exception error) {
             LOGGER.debug("A2A connection failed: {}", error.toString());
