@@ -165,7 +165,7 @@ class StreamDisconnectAndAsyncProofTest {
                     (p, m, a) -> "onMessageSendStream".equals(m.getName()) ? publisher : null);
             var enriched = A2AServerSpanEnricher.wrap(raw, observe,
                     (op, req) -> Map.of("operation.name", op, "extension.name", "notification-t"));
-            var official = new OpenTelemetryRequestHandlerDecorator(enriched, tp.get("a2a-java"), mp.get("a2a-java")) { };
+            var official = new OpenTelemetryRequestHandlerDecorator(enriched, tp.get("a2a-java"), OfficialServerStream.metricAdapter(mp.get("a2a-java"))) { };
 
             ExecutorService pool = Executors.newSingleThreadExecutor();
             var serverFinished = new CountDownLatch(1);
@@ -240,7 +240,8 @@ class StreamDisconnectAndAsyncProofTest {
             assertEquals(1, points.size());
             var point = points.iterator().next();
             assertEquals(1, point.getCount());
-            assertEquals(mode.equals("error") ? "error" : null, point.getAttributes().get(AttributeKey.stringKey("error.type")));
+            assertEquals(mode.equals("error") ? "error" : mode.equals("timeout") ? "timeout" : null, point.getAttributes().get(AttributeKey.stringKey("error.type")));
+            assertEquals(mode.equals("disconnect") ? "cancelled" : mode, point.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome")));
             assertEquals("SendStreamingMessage", point.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2a.operation.name")));
             mp.forceFlush().join(10, TimeUnit.SECONDS);
         }

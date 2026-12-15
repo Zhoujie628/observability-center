@@ -223,7 +223,7 @@ final class HttpMockAgentServer implements AutoCloseable {
                         });
                 RequestHandler official = new org.a2aproject.sdk.extras.opentelemetry.server.OpenTelemetryRequestHandlerDecorator(
                         requestHandler, observe.openTelemetry().getTracer("a2a-java"),
-                        observe.openTelemetry().getMeter("a2a-java")) { };
+                        OfficialServerStream.metricAdapter(observe.openTelemetry().getMeter("a2a-java"))) { };
                 requestHandler = (RequestHandler) java.lang.reflect.Proxy.newProxyInstance(
                         RequestHandler.class.getClassLoader(), new Class<?>[] {RequestHandler.class}, (proxy, method, args) -> {
                             Map<String, String> headers = args != null && args.length > 1 && args[1] instanceof ServerCallContext ctx
@@ -232,7 +232,8 @@ final class HttpMockAgentServer implements AutoCloseable {
                                 Object result;
                                 boolean instrument = observe.isEnabled();
                                 var streamState = instrument && "onMessageSendStream".equals(method.getName())
-                                        ? new OfficialServerStream.State() : null;
+                                        ? (args[1] instanceof ServerCallContext ctx && ctx.getState() != null && ctx.getState().get("demo.stream.state") instanceof OfficialServerStream.State state
+                                            ? state : new OfficialServerStream.State()) : null;
                                 try (var streamScope = streamState == null ? null : streamState.makeCurrent()) {
                                     try { result = method.invoke(instrument ? official : raw, args); }
                                     catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
@@ -331,15 +332,21 @@ final class HttpMockAgentServer implements AutoCloseable {
             Socket socket, RestHandler restHandler, Runnable shutdownHandler, DiagnosisCallbacks callbacks) {
         try (Socket connection = socket) {
             Request request = readRequest(connection.getInputStream());
-            RestHandler.HTTPRestResponse response = dispatch(request, restHandler, shutdownHandler, callbacks);
-            writeResponse(connection.getOutputStream(), response);
+            var streamState = new OfficialServerStream.State();
+            RestHandler.HTTPRestResponse response = dispatch(request, restHandler, shutdownHandler, callbacks, streamState);
+            if (response instanceof RestHandler.HTTPRestStreamingResponse streaming) {
+                long timeout = Long.parseLong(System.getenv().getOrDefault("DEMO_STREAM_TIMEOUT_SECONDS", Long.toString(STREAM_TIMEOUT_SECONDS)));
+                if (timeout <= 0) throw new IllegalArgumentException("DEMO_STREAM_TIMEOUT_SECONDS must be positive");
+                writeStreamingResponse(connection.getOutputStream(), streaming, timeout, TimeUnit.SECONDS, streamState);
+            } else writeResponse(connection.getOutputStream(), response);
         } catch (Exception error) {
             LOGGER.debug("A2A connection failed: {}", error.toString());
         }
     }
 
     private static RestHandler.HTTPRestResponse dispatch(
-            Request request, RestHandler restHandler, Runnable shutdownHandler, DiagnosisCallbacks callbacks) {
+            Request request, RestHandler restHandler, Runnable shutdownHandler, DiagnosisCallbacks callbacks,
+            OfficialServerStream.State streamState) {
         try {
             String path = URI.create(request.target()).getPath();
             if ("POST".equalsIgnoreCase(request.method()) && "/callbacks/diagnosis".equals(path)
@@ -368,10 +375,10 @@ final class HttpMockAgentServer implements AutoCloseable {
                 return restHandler.getAgentCard();
             }
             if ("POST".equalsIgnoreCase(request.method()) && "/message:send".equals(path)) {
-                return restHandler.sendMessage(buildCallContext(request.headers()), "", request.body());
+                return restHandler.sendMessage(buildCallContext(request.headers(), streamState), "", request.body());
             }
             if ("POST".equalsIgnoreCase(request.method()) && "/message:stream".equals(path)) {
-                return restHandler.sendStreamingMessage(buildCallContext(request.headers()), "", request.body());
+                return restHandler.sendStreamingMessage(buildCallContext(request.headers(), streamState), "", request.body());
             }
             return new RestHandler.HTTPRestResponse(404, "application/json", "{\"error\":\"not found\"}");
         } catch (A2AError error) {
@@ -481,12 +488,20 @@ final class HttpMockAgentServer implements AutoCloseable {
 
     static void writeStreamingResponse(
             OutputStream output, RestHandler.HTTPRestStreamingResponse response) throws IOException {
-        writeStreamingResponse(output, response, STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        long timeout = Long.parseLong(System.getenv().getOrDefault("DEMO_STREAM_TIMEOUT_SECONDS", Long.toString(STREAM_TIMEOUT_SECONDS)));
+        if (timeout <= 0) throw new IllegalArgumentException("DEMO_STREAM_TIMEOUT_SECONDS must be positive");
+        writeStreamingResponse(output, response, timeout, TimeUnit.SECONDS);
     }
 
     static void writeStreamingResponse(
             OutputStream output, RestHandler.HTTPRestStreamingResponse response,
             long timeout, TimeUnit unit) throws IOException {
+        writeStreamingResponse(output, response, timeout, unit, null);
+    }
+
+    private static void writeStreamingResponse(
+            OutputStream output, RestHandler.HTTPRestStreamingResponse response,
+            long timeout, TimeUnit unit, OfficialServerStream.State streamState) throws IOException {
         output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                 + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1));
@@ -511,6 +526,7 @@ final class HttpMockAgentServer implements AutoCloseable {
                     subscription.request(1);
                 } catch (IOException error) {
                     failure.set(error);
+                    if (streamState != null) streamState.cancel("cancelled");
                     subscription.cancel();
                     finished.countDown();
                 }
@@ -520,10 +536,14 @@ final class HttpMockAgentServer implements AutoCloseable {
         });
         try {
             if (!finished.await(timeout, unit)) {
-                if (active.get() != null) active.get().cancel();
+                try (var reason = OfficialServerStream.timeout()) {
+                    if (streamState != null) streamState.cancel("timeout");
+                    if (active.get() != null) active.get().cancel();
+                }
                 throw new IOException("A2A stream timed out");
             }
         } catch (InterruptedException error) {
+            if (streamState != null) streamState.cancel("cancelled");
             if (active.get() != null) active.get().cancel();
             Thread.currentThread().interrupt();
             throw new IOException("A2A stream interrupted", error);
@@ -543,7 +563,7 @@ final class HttpMockAgentServer implements AutoCloseable {
         };
     }
 
-    private static ServerCallContext buildCallContext(Map<String, String> rawHeaders) {
+    private static ServerCallContext buildCallContext(Map<String, String> rawHeaders, OfficialServerStream.State streamState) {
         Map<String, String> headers = new LinkedHashMap<>(rawHeaders);
         aliasHeader(headers, "A2A-Extensions");
         aliasHeader(headers, "X-A2A-Extensions");
@@ -558,7 +578,7 @@ final class HttpMockAgentServer implements AutoCloseable {
                         .collect(java.util.stream.Collectors.toUnmodifiableSet());
         return new ServerCallContext(
                 null,
-                Map.of("headers", headers),
+                Map.of("headers", headers, "demo.stream.state", streamState),
                 requestedExtensions,
                 firstNullableHeader(headers, "A2A-Protocol-Version", "A2A-Version"));
     }

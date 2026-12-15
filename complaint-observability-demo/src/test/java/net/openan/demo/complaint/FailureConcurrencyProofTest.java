@@ -54,18 +54,31 @@ class FailureConcurrencyProofTest {
     var downstream=new AtomicReference<Flow.Subscription>();
     Flow.Publisher<StreamingEventKind> source=subscriber->{ upstream.set(subscriber); subscriber.onSubscribe(new Flow.Subscription(){public void request(long n){} public void cancel(){}}); };
     RequestHandler handler=(RequestHandler)Proxy.newProxyInstance(RequestHandler.class.getClassLoader(),new Class<?>[]{RequestHandler.class},(p,m,a)->source);
-    var decorated=new OpenTelemetryRequestHandlerDecorator(handler,provider.get("race"),metrics.get("a2a-java")) {};
-    OfficialServerStream.wrap(decorated.onMessageSendStream(request("race"),new ServerCallContext(null,new HashMap<>(),Set.of())),observe,null,request("race"),new OfficialServerStream.State())
+    var decorated=new OpenTelemetryRequestHandlerDecorator(handler,provider.get("race"),OfficialServerStream.metricAdapter(metrics.get("a2a-java"))) {};
+    var state=new OfficialServerStream.State();
+    OfficialServerStream.wrap(decorated.onMessageSendStream(request("race"),new ServerCallContext(null,new HashMap<>(),Set.of())),observe,null,request("race"),state)
       .subscribe(new Flow.Subscriber<>(){public void onSubscribe(Flow.Subscription s){downstream.set(s);} public void onNext(StreamingEventKind v){} public void onError(Throwable e){} public void onComplete(){}});
     var barrier=new CyclicBarrier(2);
-    var cancel=pool.submit(()->{try {barrier.await(); downstream.get().cancel();} catch(Exception e){throw new RuntimeException(e);}});
+    var cancel=pool.submit(()->{try {barrier.await(); state.cancel("timeout");} catch(Exception e){throw new RuntimeException(e);}});
     var complete=pool.submit(()->{try {barrier.await(); upstream.get().onComplete();} catch(Exception e){throw new RuntimeException(e);}});
     cancel.get(5,TimeUnit.SECONDS); complete.get(5,TimeUnit.SECONDS);
    }
    assertEquals(100,exported.getFinishedSpanItems().stream().filter(s->s.getName().equals("SendStreamingMessage-end")).count());
    var duration=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2a.streaming.duration")).findFirst().orElseThrow();
    assertEquals(100,duration.getHistogramData().getPoints().stream().mapToLong(p->p.getCount()).sum());
+   duration.getHistogramData().getPoints().forEach(p -> {
+    var outcome=p.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome"));
+    assertTrue(Set.of("completed", "timeout").contains(outcome));
+    assertEquals(outcome.equals("timeout") ? "timeout" : null,p.getAttributes().get(AttributeKey.stringKey("error.type")));
+   });
   }
+ }
+ @Test void cancellationBeforeSubscriptionIsDeliveredOnce() {
+  var state=new OfficialServerStream.State(); var calls=new AtomicInteger(); var reason=new AtomicReference<String>();
+  state.cancel("timeout");
+  state.bind(new Flow.Subscription() { public void request(long n) {} public void cancel() { calls.incrementAndGet(); reason.set(OfficialServerStream.outcome()); } });
+  state.cancel("cancelled");
+  assertEquals(1,calls.get()); assertEquals("timeout",reason.get());
  }
  static MessageSendParams request(String value) { return MessageSendParams.builder().message(Message.builder().messageId(value).role(Message.Role.ROLE_USER).parts(List.of(new TextPart("synthetic"))).metadata(Map.of("demo.task.object",value)).build()).build(); }
  @Test void concurrentClientEnrichmentStaysOnItsOwnSpan() throws Exception {
@@ -88,7 +101,7 @@ class FailureConcurrencyProofTest {
    try(var metrics=SdkMeterProvider.builder().registerMetricReader(reader).build(); var provider=SdkTracerProvider.builder().addSpanProcessor(new net.openan.observability.A2AStreamCancellation()).addSpanProcessor(SimpleSpanProcessor.create(exported)).build()) {
     Flow.Publisher<StreamingEventKind> publisher=subscriber -> subscriber.onSubscribe(new Flow.Subscription(){ public void request(long n) {if(mode.equals("complete")) subscriber.onComplete(); if(mode.equals("error")) subscriber.onError(new IllegalStateException("synthetic")); if(mode.equals("timeout")) subscriber.onError(new TimeoutException("synthetic deadline"));} public void cancel(){cancelled.set(true);} });
     RequestHandler inside=(RequestHandler)Proxy.newProxyInstance(RequestHandler.class.getClassLoader(),new Class<?>[]{RequestHandler.class},(p,m,a)->{if(m.getName().equals("onMessageSendStream")){ Span.current().setAttribute("verify.object",((MessageSendParams)a[0]).message().metadata().get("demo.task.object").toString()); return publisher;} return null;});
-    var handler=new OpenTelemetryRequestHandlerDecorator(inside,provider.get("stream-proof"),metrics.get("a2a-java")) {};
+    var handler=new OpenTelemetryRequestHandlerDecorator(inside,provider.get("stream-proof"),OfficialServerStream.metricAdapter(metrics.get("a2a-java"))) {};
     var stream=handler.onMessageSendStream(request(mode),new ServerCallContext(null,new HashMap<>(),Set.of()));
     var ctor=net.openan.observability.Observability.class.getDeclaredConstructor(io.opentelemetry.api.OpenTelemetry.class); ctor.setAccessible(true);
     var observe=ctor.newInstance(io.opentelemetry.sdk.OpenTelemetrySdk.builder().setTracerProvider(provider).build());
@@ -109,6 +122,7 @@ class FailureConcurrencyProofTest {
      assertEquals("SendStreamingMessage",point.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2a.operation.name")));
      assertEquals("a2a",point.getAttributes().get(AttributeKey.stringKey("gen_ai.system")));
      assertEquals(mode.equals("error")||mode.equals("timeout")?"error":null,point.getAttributes().get(AttributeKey.stringKey("error.type")));
+     assertEquals(mode.equals("complete")?"completed":mode.equals("cancel")?"cancelled":"error",point.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome")));
     }
    }
   }
