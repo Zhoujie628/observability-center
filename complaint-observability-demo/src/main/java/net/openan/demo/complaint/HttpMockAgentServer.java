@@ -516,13 +516,28 @@ final class HttpMockAgentServer implements AutoCloseable {
         writeStreamingResponse(output, response, timeout, unit, null);
     }
 
-    private static void writeStreamingResponse(
+    static void writeStreamingResponse(
             OutputStream output, RestHandler.HTTPRestStreamingResponse response,
             long timeout, TimeUnit unit, OfficialServerStream.State streamState) throws IOException {
-        output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
-                + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
-                .getBytes(StandardCharsets.ISO_8859_1));
-        output.flush();
+        try {
+            output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                    + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
+                    .getBytes(StandardCharsets.ISO_8859_1));
+            output.flush();
+        } catch (IOException error) {
+            if (streamState != null) {
+                streamState.cancel("cancelled");
+                // The REST conversion subscribes to the official stream lazily.
+                // Start it so the pending cancellation reaches its subscription.
+                response.getPublisher().subscribe(new java.util.concurrent.Flow.Subscriber<String>() {
+                    @Override public void onSubscribe(java.util.concurrent.Flow.Subscription subscription) { subscription.request(1); subscription.cancel(); }
+                    @Override public void onNext(String ignored) { }
+                    @Override public void onError(Throwable ignored) { }
+                    @Override public void onComplete() { }
+                });
+            }
+            throw error;
+        }
         var finished = new java.util.concurrent.CountDownLatch(1);
         var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
         var active = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Flow.Subscription>();

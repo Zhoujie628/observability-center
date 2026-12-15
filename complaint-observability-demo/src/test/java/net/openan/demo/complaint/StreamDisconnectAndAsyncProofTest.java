@@ -194,6 +194,59 @@ class StreamDisconnectAndAsyncProofTest {
     }
 
     @Test
+    void failedHeadersCancelOfficialRestStreamAndRecordOneMetric() throws Exception {
+        var reader = InMemoryMetricReader.create();
+        var cancelled = new CountDownLatch(1);
+        var meterBuilder = SdkMeterProvider.builder().registerMetricReader(reader);
+        String endpoint = System.getenv("A2A_METRIC_TEST_OTLP_ENDPOINT");
+        if (endpoint != null && !endpoint.isBlank()) {
+            String instance = System.getenv("A2A_METRIC_TEST_INSTANCE_ID");
+            meterBuilder.setResource(io.opentelemetry.sdk.resources.Resource.getDefault().merge(
+                    io.opentelemetry.sdk.resources.Resource.create(io.opentelemetry.api.common.Attributes.of(
+                            AttributeKey.stringKey("service.name"), "a2a-header-failure-proof",
+                            AttributeKey.stringKey("service.instance.id"), instance))));
+            meterBuilder.registerMetricReader(io.opentelemetry.sdk.metrics.export.PeriodicMetricReader.builder(
+                    io.opentelemetry.exporter.otlp.metrics.OtlpGrpcMetricExporter.builder().setEndpoint(endpoint).build()).build());
+        }
+        try (var tp = SdkTracerProvider.builder().build();
+             var mp = meterBuilder.build()) {
+            var observe = newObservability(OpenTelemetrySdk.builder().setTracerProvider(tp).setMeterProvider(mp).build());
+            var state = new OfficialServerStream.State(true);
+            Flow.Publisher<StreamingEventKind> source = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                @Override public void request(long n) { }
+                @Override public void cancel() { cancelled.countDown(); }
+            });
+            RequestHandler raw = (RequestHandler) Proxy.newProxyInstance(RequestHandler.class.getClassLoader(),
+                    new Class<?>[]{RequestHandler.class}, (p, m, a) -> source);
+            var official = new OpenTelemetryRequestHandlerDecorator(raw, tp.get("a2a-java"),
+                    OfficialServerStream.metricAdapter(mp.get("a2a-java"), state)) { };
+            var request = FailureConcurrencyProofTest.request("headers");
+            var stream = OfficialServerStream.wrap(official.onMessageSendStream(request,
+                    new ServerCallContext(null, new HashMap<>(), Set.of())), observe, null, request, state);
+            var buildCard = HttpMockAgentServer.class.getDeclaredMethod("buildAgentCard", String.class, String.class);
+            buildCard.setAccessible(true);
+            var card = (org.a2aproject.sdk.spec.AgentCard) buildCard.invoke(null, "header-test", "http://127.0.0.1:12345");
+            var rest = new RestHandler(card, new org.a2aproject.sdk.server.AgentCardCacheMetadata(card, null), raw, Runnable::run);
+            var convert = RestHandler.class.getDeclaredMethod("createStreamingResponse", Flow.Publisher.class);
+            convert.setAccessible(true);
+            var response = (RestHandler.HTTPRestStreamingResponse) convert.invoke(rest, stream);
+            OutputStream failing = new OutputStream() {
+                @Override public void write(int value) throws IOException { throw new IOException("headers failed"); }
+            };
+            assertThrows(IOException.class, () -> HttpMockAgentServer.writeStreamingResponse(failing, response, 1, TimeUnit.SECONDS, state));
+            state.finishHttp("cancelled");
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+            var points = reader.collectAllMetrics().stream().filter(m -> m.getName().equals("gen_ai.agent.a2a.streaming.duration"))
+                    .findFirst().orElseThrow().getHistogramData().getPoints();
+            assertEquals(1, points.size());
+            var point = points.iterator().next();
+            assertEquals(1, point.getCount());
+            assertEquals("cancelled", point.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome")));
+            mp.forceFlush().join(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     void realClientDisconnectMidStreamMarksServerCancellationEndSpan() throws Exception {
         verifyServerStream("disconnect");
     }
