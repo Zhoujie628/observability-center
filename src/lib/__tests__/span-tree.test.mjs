@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { buildSpanTree } from '../span.js';
 
 const root = { spanID: 'root', operationName: 'SendStreamingMessage' };
-const step = { spanID: 'step', parentSpanID: 'root', operationName: 'substep.plan' };
+const step = { spanID: 'step', traceID: 'trace', parentSpanID: 'root', operationName: 'substep.plan' };
 const event = { spanID: 'event', traceID: 'trace', parentSpanID: 'root', operationName: 'SendStreamingMessage-event', links: [{ traceId: 'trace', spanId: 'step' }] };
 const end = { spanID: 'end', parentSpanID: 'root', operationName: 'SendStreamingMessage-end' };
 let tree = buildSpanTree([root, step, event, end]);
@@ -14,7 +14,14 @@ tree = buildSpanTree([root, step, { ...event, links: [{ traceId: 'other', spanId
 assert.equal(tree.children.get('step'), undefined);
 assert.equal(tree.children.get('root').length, 3);
 
-const descendant = { spanID: 'child', parentSpanID: 'event', operationName: 'substep.child' };
+const linkedServerEvent = { ...event, spanID: 'server-event', traceID: 'other', parentSpanID: '__root__', relatedTo: { type: 'span_link' }, links: [{ traceId: 'trace', spanId: 'step' }] };
+tree = buildSpanTree([root, step, linkedServerEvent]);
+assert.deepEqual(tree.children.get('step'), [linkedServerEvent]);
+assert.equal(linkedServerEvent.parentSpanID, '__root__');
+tree = buildSpanTree([root, step, { ...step }, linkedServerEvent]);
+assert.equal(tree.children.get('step'), undefined);
+
+const descendant = { spanID: 'child', traceID: 'trace', parentSpanID: 'event', operationName: 'substep.child' };
 tree = buildSpanTree([root, { ...event, links: [{ traceId: 'trace', spanId: 'child' }] }, descendant]);
 assert.equal(tree.children.get('root')[0].spanID, 'event');
 console.log('Span tree link placement passed');

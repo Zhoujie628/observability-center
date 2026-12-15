@@ -2,13 +2,22 @@
 
 export function buildSpanTree(spans) {
     const byId = new Map(spans.map((s) => [s.spanID, s]));
+    const byTraceAndId = new Map();
+    for (const span of spans) {
+        const key = `${span.traceID}/${span.spanID}`;
+        const matches = byTraceAndId.get(key) || [];
+        matches.push(span);
+        byTraceAndId.set(key, matches);
+    }
     const children = new Map();
     const roots = [];
     for (const s of spans) {
         let parent = s.parentSpanID && byId.get(s.parentSpanID);
         if (s.operationName === 'SendStreamingMessage-event') {
-            const targets = (s.links || []).filter((link) => link.traceId === s.traceID)
-                .map((link) => byId.get(link.spanId))
+            const targets = (s.links || [])
+                .map((link) => byTraceAndId.get(`${link.traceId}/${link.spanId}`) || [])
+                .filter((matches) => matches.length === 1)
+                .map((matches) => matches[0])
                 .filter((target) => target?.operationName?.startsWith('substep.'));
             if (targets.length === 1) {
                 let ancestor = targets[0];
