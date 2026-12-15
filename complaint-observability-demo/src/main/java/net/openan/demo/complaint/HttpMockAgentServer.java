@@ -481,6 +481,12 @@ final class HttpMockAgentServer implements AutoCloseable {
 
     static void writeStreamingResponse(
             OutputStream output, RestHandler.HTTPRestStreamingResponse response) throws IOException {
+        writeStreamingResponse(output, response, STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    static void writeStreamingResponse(
+            OutputStream output, RestHandler.HTTPRestStreamingResponse response,
+            long timeout, TimeUnit unit) throws IOException {
         output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                 + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1));
@@ -513,7 +519,7 @@ final class HttpMockAgentServer implements AutoCloseable {
             @Override public void onComplete() { finished.countDown(); }
         });
         try {
-            if (!finished.await(STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            if (!finished.await(timeout, unit)) {
                 if (active.get() != null) active.get().cancel();
                 throw new IOException("A2A stream timed out");
             }
