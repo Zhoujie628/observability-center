@@ -29,6 +29,22 @@ export function buildSpanTree(spans) {
                 if (!ancestor) parent = targets[0];
             }
         }
+        if (!parent && s.relatedTo?.type === 'span_link'
+                && ['SendStreamingMessage-event', 'SendStreamingMessage-end'].includes(s.operationName)) {
+            const ref = s.relatedTo;
+            const linked = (s.links || []).some((link) => link.traceId === ref.traceId && link.spanId === ref.spanId);
+            const matches = byTraceAndId.get(`${ref.traceId}/${ref.spanId}`) || [];
+            const target = matches.length === 1 ? matches[0] : null;
+            if (linked && target?.operationName === 'SendStreamingMessage' && target.kind === 'SERVER') {
+                let ancestor = target;
+                const seen = new Set();
+                while (ancestor && ancestor !== s && !seen.has(ancestor.spanID)) {
+                    seen.add(ancestor.spanID);
+                    ancestor = byId.get(ancestor.parentSpanID);
+                }
+                if (!ancestor) parent = target;
+            }
+        }
         if (parent) {
             if (!children.has(parent.spanID)) children.set(parent.spanID, []);
             children.get(parent.spanID).push(s);

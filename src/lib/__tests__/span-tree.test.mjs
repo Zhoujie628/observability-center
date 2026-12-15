@@ -21,6 +21,17 @@ assert.equal(linkedServerEvent.parentSpanID, '__root__');
 tree = buildSpanTree([root, step, { ...step }, linkedServerEvent]);
 assert.equal(tree.children.get('step'), undefined);
 
+const server = { spanID: 'server', traceID: 'trace', operationName: 'SendStreamingMessage', kind: 'SERVER' };
+const serverLink = { traceId: 'trace', spanId: 'server' };
+const linkedEnd = { spanID: 'server-end', traceID: 'other', parentSpanID: '__root__', operationName: 'SendStreamingMessage-end', relatedTo: { type: 'span_link', ...serverLink }, links: [serverLink] };
+tree = buildSpanTree([server, linkedEnd]);
+assert.deepEqual(tree.children.get('server'), [linkedEnd]);
+assert.equal(linkedEnd.parentSpanID, '__root__');
+tree = buildSpanTree([server, { ...linkedEnd, links: [] }]);
+assert.equal(tree.children.get('server'), undefined);
+tree = buildSpanTree([server, { ...server }, linkedEnd]);
+assert.equal(tree.children.get('server'), undefined);
+
 const descendant = { spanID: 'child', traceID: 'trace', parentSpanID: 'event', operationName: 'substep.child' };
 tree = buildSpanTree([root, { ...event, links: [{ traceId: 'trace', spanId: 'child' }] }, descendant]);
 assert.equal(tree.children.get('root')[0].spanID, 'event');
