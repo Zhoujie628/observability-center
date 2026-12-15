@@ -134,6 +134,7 @@ export const en = {
     'ov.exec.business': 'Business metrics',
     'ov.exec.businessTitle': 'View business metrics: workflow execution, negotiation and notifications, token usage',
     'ov.exec.note': 'Showing {shown} of {total} executions. Click a row for raw signals, or "{button}" for business metrics.',
+    'ov.exec.noteRaw': 'Showing {shown} of {total} executions. Click a row for raw signals.',
 
     /* ── Business metrics page ── */
     'bv.back': '‹ Back to list',
