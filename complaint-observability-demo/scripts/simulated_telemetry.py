@@ -179,6 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'application/x-protobuf')
             self.send_header('Content-Length', '0')
+            self.send_header('Connection', 'close')
             self.end_headers()
         except Exception as error:
             self.server.failure = str(error)
