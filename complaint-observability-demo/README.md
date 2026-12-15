@@ -38,7 +38,7 @@
 
 脚本会构建并安装指定的 SDK、两个采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。
 
-下方 Windows 示例假设以上版本已安装；如果使用其他版本，请替换三个版本参数。`bootstrap.ps1` 在不指定源码时会按 `sdk-lock.json` 克隆和检出依赖，还会对锁定的引擎应用本地补丁；现有 `.vendor` 仓库有未提交修改时会停止。
+下方 Windows 示例假设以上版本已安装；如果使用其他版本，请替换三个版本参数。`bootstrap.ps1` 在不指定源码时会按 `sdk-lock.json` 克隆和检出依赖，现有 `.vendor` 仓库有未提交修改时会停止。
 
 ### Linux：安装 SDK 依赖
 
