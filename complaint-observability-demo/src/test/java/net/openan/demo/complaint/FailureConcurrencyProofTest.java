@@ -42,6 +42,23 @@ import java.util.concurrent.Flow;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FailureConcurrencyProofTest {
+ @Test void linksCrossTraceSourceWithoutChangingParent() {
+  var exported=InMemorySpanExporter.create();
+  try(var provider=SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exported)).build()) {
+   var tracer=provider.get("source-link-proof");
+   var source=tracer.spanBuilder("substep.plan").setNoParent().startSpan();
+   var sourceContext=source.getSpanContext(); source.end();
+   var event=tracer.spanBuilder("SendStreamingMessage-event").setNoParent().startSpan();
+   try(var scope=event.makeCurrent()) {
+    RestorationStreams.linkSource(Map.of("demo.source.trace_id",sourceContext.getTraceId(),"demo.source.span_id",sourceContext.getSpanId()));
+   }
+   event.end();
+   var actual=exported.getFinishedSpanItems().stream().filter(s->s.getName().equals("SendStreamingMessage-event")).findFirst().orElseThrow();
+   assertNotEquals(sourceContext.getTraceId(),actual.getTraceId());
+   assertFalse(actual.getParentSpanContext().isValid());
+   assertTrue(actual.getLinks().stream().anyMatch(link->link.getSpanContext().getTraceId().equals(sourceContext.getTraceId()) && link.getSpanContext().getSpanId().equals(sourceContext.getSpanId())));
+  }
+ }
  @Test void concurrentCancellationAndCompletionProduceOneEndSpan() throws Exception {
   var exported=InMemorySpanExporter.create(); var reader=InMemoryMetricReader.create();
   try(var metrics=SdkMeterProvider.builder().registerMetricReader(reader).build(); var provider=SdkTracerProvider.builder().addSpanProcessor(new net.openan.observability.A2AStreamCancellation())
