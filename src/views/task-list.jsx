@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { taskTypeLabel, t, useLocale, workflowTitle } from '../i18n';
 import { fmtAgo, fmtMs, fmtTime } from '../lib/format';
+import { keyToDate, periodKeyOf, periodStart, periodEnd } from '../lib/period';
 import { explainNetworkError, summarizeNetworkError } from '../lib/net-error';
 import { BizKpi, StatusPill } from '../ui/common';
 import { IconFilter, IconRefresh, IconSearch } from '../ui/icons';
@@ -48,44 +49,6 @@ const PERIOD_TYPES = [
 const PERIOD_OPTIONS = { day: 30, week: 30, month: 12, quarter: 4, year: 4 };
 
 const pad = (n) => String(n).padStart(2, '0');
-
-/** ISO 周的 key（如 2026-W53）：周一开始，年份取本周四所在的年份；第 1 周是包含 1 月 4 日的那一周。 */
-function weekKeyOf(date) {
-    const monday = periodStart('week', date);
-    const year = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3).getFullYear();
-    const first = periodStart('week', new Date(year, 0, 4));
-    return `${year}-W${pad(1 + Math.round((monday - first) / 604800000))}`;
-}
-
-function periodKeyOf(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    if (type === 'week') return weekKeyOf(d);
-    if (type === 'month') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-    if (type === 'quarter') return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
-    if (type === 'year') return `${d.getFullYear()}`;
-    return '';
-}
-
-function periodStart(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    if (type === 'week') { const day = d.getDay() || 7; const start = new Date(d); start.setDate(d.getDate() - day + 1); start.setHours(0, 0, 0, 0); return start; }
-    if (type === 'month') return new Date(d.getFullYear(), d.getMonth(), 1);
-    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1);
-    if (type === 'year') return new Date(d.getFullYear(), 0, 1);
-    return d;
-}
-
-function periodEnd(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
-    if (type === 'week') { const day = d.getDay() || 7; const start = new Date(d); start.setDate(d.getDate() - day + 1); start.setHours(0, 0, 0, 0); return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7); }
-    if (type === 'month') return new Date(d.getFullYear(), d.getMonth() + 1, 1);
-    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3 + 3, 1);
-    if (type === 'year') return new Date(d.getFullYear() + 1, 0, 1);
-    return d;
-}
 
 function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 
@@ -152,15 +115,6 @@ function periodMeta(type, date, tFn) {
         if (plan) progress = tFn('ov.progress', { elapsed: plan[0], total: plan[1], unit: tFn(plan[2]) });
     }
     return { start, end, done, range, progress };
-}
-
-function keyToDate(key, type) {
-    if (type === 'day') return new Date(key + 'T00:00:00');
-    if (type === 'month') return new Date(key + '-01T00:00:00');
-    if (type === 'year') return new Date(key + '-01-01T00:00:00');
-    if (type === 'week') { const m = key.match(/^(\d{4})-W(\d{2})$/); if (m) { const first = periodStart('week', new Date(Number(m[1]), 0, 4)); return new Date(first.getFullYear(), first.getMonth(), first.getDate() + (Number(m[2]) - 1) * 7); } return new Date(); }
-    if (type === 'quarter') { const m = key.match(/^(\d{4})-Q(\d)$/); if (m) return new Date(Number(m[1]), (Number(m[2]) - 1) * 3, 1); return new Date(); }
-    return new Date();
 }
 
 /** 周期下拉框的选项：最近 PERIOD_OPTIONS[type] 个周期，按日历生成，当前周期排第一，与是否有数据无关。
