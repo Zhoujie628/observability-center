@@ -92,6 +92,8 @@ Trace ID 优先来自对应的 `.storage.json` 报告，否则通过 OpenSearch 
 
 列表、详情和 `/healthz` 会检查各数据源连通性。日志、Trace、指标接口在对应数据源不可用时返回 `partial` 和 `sourceStatus`。HTTPS 使用系统证书验证；使用私有 CA 时需要将 CA 加入运行环境的信任库。
 
+列表接口按时间窗口查询：`from` 包含起点，`to` 不包含终点，相邻窗口不会重复统计同一次运行。两者可以是 ISO 时间戳，也可以是日期（如 `2026-12-14`），日期表示 `timeZoneOffset`（如 `+08:00`）所对应时区当天的零点，不传 `timeZoneOffset` 时按 UTC。`limit` 是每页条数，默认 20，最大 100，沿 `nextCursor` 取下一页。响应的 `meta.window` 带回实际查询的区间（UTC，未设置的边界为 `null`）。时间参数或请求体不合法时返回 400。
+
 ## 指数直方图
 
 当前工作流指标查询按 Prometheus native Histogram 的基础名称读取原始 `histograms`；

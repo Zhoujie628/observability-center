@@ -44,7 +44,7 @@ const PERIOD_TYPES = [
     { key: 'quarter', labelKey: 'ov.period.quarter' },
     { key: 'year', labelKey: 'ov.period.year' },
 ];
-/** 每种维度下周期下拉框展示的周期数（含当前周期），列表也按这个数量往前取数：日、周 30 个，月 12 个，季、年 4 个。 */
+/** 每种维度下周期下拉框展示的周期数（含当前周期）：日、周 30 个，月 12 个，季、年 4 个。 */
 const PERIOD_OPTIONS = { day: 30, week: 30, month: 12, quarter: 4, year: 4 };
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -89,17 +89,30 @@ function periodEnd(type, date) {
 
 function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 
-/** 列表时间窗口的起点（ISO 时间）：当前周期往前共 PERIOD_OPTIONS[type] 个周期，按浏览器本地时间划分。 */
-function listRangeFrom(type) {
-    const now = new Date();
-    const back = PERIOD_OPTIONS[type] - 1;
-    let d;
-    if (type === 'week') d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7 * back);
-    else if (type === 'month') d = new Date(now.getFullYear(), now.getMonth() - back, 1);
-    else if (type === 'quarter') d = new Date(now.getFullYear(), now.getMonth() - 3 * back, 1);
-    else if (type === 'year') d = new Date(now.getFullYear() - back, 0, 1);
-    else d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
-    return periodStart(type, d).toISOString();
+/** 本地时间的日期（YYYY-MM-DD）和本地时间与 UTC 的偏移（±HH:MM，东八区是 +08:00）。 */
+function localDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+function zoneOffset(d) {
+    const minutes = Math.abs(d.getTimezoneOffset());
+    return `${d.getTimezoneOffset() > 0 ? '-' : '+'}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+/**
+ * 列表的时间窗口：从上一周期的起点到所选周期的终点，起点包含、终点不包含。
+ * 多取上一个周期是为了页面的环比；两个相邻的周期不会共用同一次运行。
+ * 周期的起点都是本地时间的零点，所以只传日期，并用 timeZoneOffset 说明按哪个时区划分一天；
+ * 夏令时切换当天两个边界的偏移不同，这时改传带时区的本地时间。
+ */
+function listWindow(type, key) {
+    const start = periodStart(type, keyToDate(key, type));
+    const end = periodEnd(type, start);
+    const from = periodStart(type, keyToDate(prevPeriodKey(type, start), type));
+    const to = end;
+    if (zoneOffset(from) === zoneOffset(to)) {
+        return { from: localDate(from), to: localDate(to), timeZoneOffset: zoneOffset(to) };
+    }
+    const stamp = (x) => `${localDate(x)}T${pad(x.getHours())}:${pad(x.getMinutes())}:${pad(x.getSeconds())}${zoneOffset(x)}`;
+    return { from: stamp(from), to: stamp(to) };
 }
 
 /** 趋势图 X 轴的刻度文字：两端各一个，中间按周期等分再放几个；随周期类型变化。 */
@@ -412,12 +425,12 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
     // 订阅语言变化：门户切换语言时整页重新渲染
     const locale = useLocale();
 
-    // 周期类型决定列表的时间窗口：切换日 / 周 / 月 / 季 / 年时按新的窗口重新取数
-    const listFrom = useMemo(() => listRangeFrom(periodType), [periodType]);
-    useEffect(() => { onRangeChange?.({ from: listFrom }); }, [listFrom, onRangeChange]);
-
     const periods = useMemo(() => buildPeriods(periodType, t), [periodType, locale]);
     const currentPeriod = periods.find((p) => p.key === periodKey) || periods[0] || { key: '', label: '' };
+
+    // 选中的周期决定列表的时间窗口：切换日 / 周 / 月 / 季 / 年，或在下拉框重新选择周期，都按新的窗口重新取数
+    const listRange = useMemo(() => (currentPeriod.key ? listWindow(periodType, currentPeriod.key) : null), [periodType, currentPeriod.key]);
+    useEffect(() => { if (listRange) onRangeChange?.(listRange); }, [listRange, onRangeChange]);
 
     const tasks = useMemo(() => allTasks.filter((t) => inPeriod(t, periodType, currentPeriod.key)), [allTasks, periodType, currentPeriod]);
 

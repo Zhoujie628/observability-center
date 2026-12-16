@@ -17,8 +17,74 @@
 
 """Application service for workflow observability queries."""
 
+import re
+from datetime import datetime, timedelta, timezone
+
 from .repository import SourceUnavailable
 from .window_metrics import query_window
+
+
+class InvalidQuery(ValueError):
+    """A list request carries a value the service cannot interpret."""
+
+
+def parse_timestamp(value):
+    """ISO 8601 timestamp to an aware datetime; a timestamp without a zone is taken as UTC."""
+    text = str(value).strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise InvalidQuery("invalid timestamp: {!r}".format(value)) from error
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def parse_time_range(query):
+    """The requested window: ``from`` is inclusive and ``to`` is exclusive.
+
+    Adjacent windows therefore never share a run. A bound may be a calendar date (``2026-12-14``)
+    instead of a timestamp: it is midnight of that day in the zone named by ``timeZoneOffset``
+    (``+08:00``; UTC when the request does not name one).
+    """
+    zone = parse_zone_offset(query.get("timeZoneOffset"))
+    start = parse_time_bound(query["from"], zone) if query.get("from") else None
+    end = parse_time_bound(query["to"], zone) if query.get("to") else None
+    if start and end and start > end:
+        raise InvalidQuery("'from' must not be later than 'to'")
+    return start, end
+
+
+def parse_zone_offset(value):
+    """The zone of a calendar date: ``+08:00``, ``-0500`` or ``Z``; absent or empty means UTC."""
+    text = str(value or "").strip()
+    if not text:
+        return timezone.utc
+    if not re.fullmatch(r"(?:Z|[+-]\d{2}:?\d{2})", text):
+        raise InvalidQuery("'timeZoneOffset' must look like +08:00")
+    if text == "Z":
+        return timezone.utc
+    digits = text[1:].replace(":", "")
+    hours, minutes = int(digits[:2]), int(digits[2:])
+    if hours > 23 or minutes > 59:
+        raise InvalidQuery("'timeZoneOffset' must look like +08:00")
+    return timezone((-1 if text[0] == "-" else 1) * timedelta(hours=hours, minutes=minutes))
+
+
+def parse_time_bound(value, zone):
+    """A bound of the window: an ISO 8601 timestamp, or a calendar date that starts at midnight in ``zone``."""
+    text = str(value).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=zone)
+        except ValueError as error:
+            raise InvalidQuery("invalid date: {!r}".format(value)) from error
+    return parse_timestamp(value)
+
+
+def to_iso(moment):
+    """A moment on the wire: UTC with microsecond precision and a ``Z`` suffix."""
+    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 class WorkflowQueryService:
@@ -30,11 +96,8 @@ class WorkflowQueryService:
                 "sources": self.source_status(statuses)}
 
     def list_workflows(self, query):
-        tasks = self.repository.tasks()
-        if query.get("from"):
-            tasks = [task for task in tasks if task["startedAt"] >= query["from"]]
-        if query.get("to"):
-            tasks = [task for task in tasks if task["startedAt"] <= query["to"]]
+        start, end = parse_time_range(query)
+        tasks = [task for task in self.repository.tasks() if self.started_within(task, start, end)]
         if query.get("status") and query["status"] != "all":
             tasks = [task for task in tasks if task["status"] == query["status"]]
         if query.get("workflowType"):
@@ -69,10 +132,24 @@ class WorkflowQueryService:
                 "dataset": "demo-runtime-reports",
                 "source": "demo-runtime",
                 "generatedAt": None,
+                "window": self.window_of(start, end),
             },
             "partial": any(status != "ready" for status in statuses.values()) or summaries_partial,
             "sourceStatus": self.source_status(statuses),
         }
+
+    @staticmethod
+    def started_within(task, start, end):
+        started = parse_timestamp(task["startedAt"])
+        return (start is None or started >= start) and (end is None or started < end)
+
+    @staticmethod
+    def window_of(start, end):
+        """The window the list was read for: ``from`` inclusive and ``to`` exclusive, in UTC.
+
+        ``aggregates`` and ``facets`` cover this whole window. A bound that was not requested is None.
+        """
+        return {"from": to_iso(start) if start else None, "to": to_iso(end) if end else None}
 
     def sort_workflows(self, tasks, query):
         sort = query.get("sort", "startedAt")

@@ -22,7 +22,7 @@ export function useCollabTasks() {
     const [state, setState] = useState({ loading: true, error: null, dataset: null, source: null });
     const [detail, setDetail] = useState({ loading: false, error: null, task: null, id: null });
     const seq = useRef(0);
-    // 列表的时间窗口（{ from }，ISO 时间）：由列表页按周期类型设置
+    // 列表的时间窗口：{ from, to } 为日期，timeZoneOffset 为时区偏移，起点包含、终点不包含；由列表页按周期设置
     const rangeRef = useRef(null);
 
     const reload = useCallback(async () => {
@@ -44,9 +44,8 @@ export function useCollabTasks() {
             const client = createObsClient(cfg);
             // 先标记数据源：即使请求失败，UI 也能如实显示「查询服务 · 连接失败」，而不是误报成模拟数据
             setState((s) => ({ ...s, source: 'api' }));
-            // 时间窗口的起点由列表页按周期设置；接口按页返回，沿 nextCursor 继续取，直到窗口内的运行取完
-            const query = { limit: cfg.listLimit };
-            if (rangeRef.current?.from) query.from = rangeRef.current.from;
+            // 时间窗口由列表页按周期设置；接口按页返回，沿 nextCursor 继续取，直到窗口内的运行取完
+            const query = { limit: cfg.listLimit, ...rangeRef.current };
             const items = [];
             const seen = new Set();
             let list = null;
@@ -78,7 +77,8 @@ export function useCollabTasks() {
     // 设置列表的时间窗口并重新加载；窗口没有变化时不重复请求（例如从详情页返回列表）。
     // 页面首次打开也由列表页在这里触发加载
     const setRange = useCallback((range) => {
-        if (rangeRef.current && rangeRef.current.from === range.from) return;
+        const current = rangeRef.current;
+        if (current && ['from', 'to', 'timeZoneOffset'].every((key) => current[key] === range[key])) return;
         rangeRef.current = range;
         reload();
     }, [reload]);
