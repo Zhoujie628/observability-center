@@ -1,6 +1,7 @@
 // Business metrics of one execution, derived from its trace (see 业务指标视图.md).
 // Run: node src/services/__tests__/trace-metrics.test.mjs
-import { businessMetrics, deriveBusinessMetrics, isCountedA2aSpan, isStreamingEventSpan } from '../trace-metrics.js';
+import { businessMetrics, deriveBusinessMetrics, isCountedA2aSpan, isStreamingEventSpan, spanAgentOf } from '../trace-metrics.js';
+import { buildSpanTree } from '../../lib/span.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -299,6 +300,39 @@ check('protocol calls list every counted call, including those without an extens
         && r.messages.length === r.protocolCalls.filter((call) => call.extension).length
         && r.protocolCalls.slice(0, 10).filter((call) => call.inError).length === 1 && r.protocolCalls[10].inError === true
         && r.protocolCalls[10].extension === '' && r.protocolCalls[10].operation === 'SendMessage' && r.protocolCalls[10].responderService === 'svc';
+})());
+
+/* ---------- spanAgentOf: the agent a span belongs to on the page (span tree chips, 属性查看器, 协作智能体 count) ---------- */
+// 页面（span-tree.jsx）用 buildSpanTree 建 byId/parentOf 后对每个 span 调 spanAgentOf。buildSpanTree 读
+// parentSpanID（大写 D），这里的 pageRows 由 span() 的 parentSpanId 转换而来，与页面输入形态一致
+const pageRows = [
+    span('W', '', 'workflow', 'INTERNAL'),
+    span('S1', 'W', 'step.s1', 'INTERNAL', { [A + 'workflow.step.owner_agent']: 'Agent A' }),
+    span('U1', 'S1', 'substep.u1', 'INTERNAL', { 'gen_ai.agent.name': 'Agent A' }),
+    span('C1c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.name': 'Remote Agent', 'gen_ai.agent.a2a.operation.name': 'SendMessage' }),
+    span('C1', 'C1c', 'SendMessage', 'SERVER', { 'gen_ai.agent.name': 'Remote Agent' }),
+    span('S2', 'W', 'step.s2', 'INTERNAL', { [A + 'workflow.step.owner_agent']: 'Agent B' }),
+    span('U2', 'S2', 'substep.u2', 'INTERNAL', { 'gen_ai.agent.name': 'Agent B' }),
+    span('C2c', 'U2', 'SendMessage', 'CLIENT', { 'gen_ai.agent.name': 'Remote Agent', 'gen_ai.agent.a2a.operation.name': 'SendMessage' }),
+    // CLIENT 协议 span 直接挂在步骤下：祖先链上没有带 agent 名的 span，取最近步骤的 owner
+    span('C3c', 'S2', 'SendMessage', 'CLIENT', { 'gen_ai.agent.name': 'Remote Agent', 'gen_ai.agent.a2a.operation.name': 'SendMessage' }),
+    span('E2', 'C2c', 'SendStreamingMessage-end', 'SERVER'),
+].map(({ parentSpanId, ...rest }) => ({ ...rest, parentSpanID: parentSpanId }));
+const agentBySpan = (() => {
+    const { byId, parentOf } = buildSpanTree(pageRows);
+    return new Map(pageRows.map((s) => [s.spanID, spanAgentOf(s, byId, parentOf)]));
+})();
+check('spanAgentOf: a CLIENT protocol span belongs to the agent that made the call, not to the agent it called',
+    agentBySpan.get('C1c') === 'Agent A' && agentBySpan.get('C2c') === 'Agent B');
+check('spanAgentOf: without an ancestor that carries an agent name the caller is the owner of the nearest step',
+    agentBySpan.get('C3c') === 'Agent B');
+check('spanAgentOf: a step belongs to its owner, a substep to the agent on it, a SERVER span to its own agent name',
+    agentBySpan.get('S1') === 'Agent A' && agentBySpan.get('S2') === 'Agent B' && agentBySpan.get('U1') === 'Agent A' && agentBySpan.get('C1') === 'Remote Agent');
+check('spanAgentOf: spans without agent information belong to no agent', agentBySpan.get('W') === '' && agentBySpan.get('E2') === '');
+check('the collaborating agent count of the span tree equals the participating agents of the business metrics', (() => {
+    const counted = new Set([...agentBySpan.values()].filter(Boolean));
+    const participating = deriveBusinessMetrics(pageRows).agents;
+    return counted.size === participating.length && participating.every((a) => counted.has(a));
 })());
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');

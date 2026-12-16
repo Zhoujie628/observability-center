@@ -280,7 +280,6 @@ export function buildTask(summary, trace, logs, metrics) {
             name: l.eventName || 'log',
             category: categorizeLog(l.eventName),
             body: typeof l.body?.stringValue === 'string' ? l.body.stringValue : (l.body?.stringValue ?? ''),
-            service: attrs.agent || span?.service || '',
             spanID: l.spanId || span?.spanID || '',
             attributes: attrs,
         };
