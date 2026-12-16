@@ -2190,11 +2190,11 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.obs-topo-edge-label { font-size: 15px; font-weight: 600; }
+.obs-topo-edge-label { font-size: 17px; font-weight: 600; }
 
 .obs-topo-node-rect { fill: rgba(37, 99, 235, 0.07); }
-.obs-topo-node-name { font-size: 14px; font-weight: 700; fill: currentColor; }
-.obs-topo-node-sub { font-size: 11px; fill: rgba(127, 127, 127, 0.95); }
+.obs-topo-node-name { font-size: 16px; font-weight: 700; fill: currentColor; }
+.obs-topo-node-sub { font-size: 15px; fill: rgba(127, 127, 127, 0.95); }
 html.dark .obs-topo-node-sub { fill: rgba(180, 180, 180, 0.95); }
 
 /* 业务观测页 Agent 协作拓扑：横向展示，可缩放、平移 */

@@ -84,16 +84,20 @@ export function TopologyGraph({ task }) {
     const TOP = backList.length ? 44 + (backList.length - 1) * 18 : MARGIN;
     const layerCount = Math.max(layers.length, 1);
     // 画布高度到最后一行节点的底边为止，最后一行不再按整行高度计算
-    const H = TOP + (layerCount - 1) * ROW_H + NODE_H + MARGIN;
+    const naturalH = TOP + (layerCount - 1) * ROW_H + NODE_H + MARGIN;
+    // 最小画布高度：444，
+    // 层数少的 run 画布补足到这个高度，内容整体垂直居中
+    const H = Math.max(naturalH, 444);
+    const centerY = (H - naturalH) / 2;
     const W = Math.max(560, Math.max(...layers.map((row) => row.length), 1) * (NODE_W + 70) + 60);
 
-    // 自动布局位置：层内均分，第一行从回边弧线预留带下方开始
+    // 自动布局位置：层内均分，第一行从回边弧线预留带下方开始；画布补高时整体垂直居中
     const autoPos = new Map();
     layers.forEach((row, l) => {
         row.forEach((svc, i) => {
             autoPos.set(svc, {
                 x: (W / (row.length + 1)) * (i + 1) - NODE_W / 2,
-                y: TOP + l * ROW_H,
+                y: TOP + centerY + l * ROW_H,
             });
         });
     });
@@ -264,7 +268,7 @@ export function TopologyGraph({ task }) {
                                 fill={errCount > 0 ? 'rgba(220, 38, 38, 0.07)' : 'rgba(37, 99, 235, 0.07)'}
                             />
                             <text x={NODE_W / 2} y={19} textAnchor="middle" className="obs-topo-node-name"
-                                {...textWidth(display, 14) > NODE_W - 12 ? { textLength: NODE_W - 12, lengthAdjust: 'spacingAndGlyphs' } : {}}
+                                {...textWidth(display, 16) > NODE_W - 12 ? { textLength: NODE_W - 12, lengthAdjust: 'spacingAndGlyphs' } : {}}
                             >{display}</text>
                             <text x={NODE_W / 2} y={36} textAnchor="middle" className="obs-topo-node-sub">
                                 {tokText || t('bv.topo.nodeSubsteps', { substeps })}
