@@ -213,7 +213,9 @@ final class HttpMockAgentServer implements AutoCloseable {
                             if (operation.endsWith("-event")) RestorationStreams.linkSource(response);
                             if (response instanceof org.a2aproject.sdk.spec.EventKind event) {
                                 Map<String, Object> values = new LinkedHashMap<>();
-                                values.put("response", A2AObservationAttributes.response(event));
+                                String responseBody = A2AObservationAttributes.response(event);
+                                values.put("response", responseBody);
+                                values.put("usage.output_tokens", A2AObservationAttributes.messageTokens(responseBody));
                                 if (event instanceof org.a2aproject.sdk.spec.Task task) {
                                     if (task.id() != null) values.put("task_id", task.id());
                                     if (task.contextId() != null) values.put("context_id", task.contextId());

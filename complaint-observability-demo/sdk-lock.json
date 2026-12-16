@@ -27,9 +27,9 @@
   },
   "observability-sdk-java": {
     "repository": "https://github.com/project-openan/observability-sdk-java.git",
-    "commit": "74d0298e3b9dd02d8ca94a3e7fefcddeb682244b",
+    "commit": "1d26036932124aa97bac664b2e35c0c010f9b5b5",
     "mavenCoordinate": "net.openan:observability-sdk:0.1.0-SNAPSHOT",
-    "note": "Includes the current official A2A integration and seconds-based duration metrics."
+    "note": "Includes official A2A integration and excludes A2A-T model usage from Agent token metrics (observability-sdk-java PR #83)."
   },
   "scenario": {
     "source": "https://github.com/project-openan/observability-sdk-java/pull/29",
