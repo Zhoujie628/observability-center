@@ -2179,7 +2179,10 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
 
 .obs-topo-svg-wrap { width: 100%; overflow-x: auto; }
 
-.obs-topo-svg { width: 100%; min-width: 320px; height: auto; display: block; }
+/* 按 viewBox 原始像素渲染（16px 即真 16px），不随列宽缩小；图比列宽时横向滚动，
+   窄于列宽时仍铺满（min-width）。缩放系数问题：width:100% 会把 580 宽的图压到 ~380px
+   列宽，字号被同比缩到 ~0.62（16px 实际 ~10px），改前字小即因此 */
+.obs-topo-svg { width: auto; min-width: 100%; height: auto; display: block; }
 
 .obs-topo-node-name { font-size: 16px; font-weight: 700; fill: currentColor; }
 
@@ -2190,11 +2193,11 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.obs-topo-edge-label { font-size: 15px; font-weight: 600; }
+.obs-topo-edge-label { font-size: 17px; font-weight: 600; }
 
 .obs-topo-node-rect { fill: rgba(37, 99, 235, 0.07); }
-.obs-topo-node-name { font-size: 14px; font-weight: 700; fill: currentColor; }
-.obs-topo-node-sub { font-size: 11px; fill: rgba(127, 127, 127, 0.95); }
+.obs-topo-node-name { font-size: 16px; font-weight: 700; fill: currentColor; }
+.obs-topo-node-sub { font-size: 15px; fill: rgba(127, 127, 127, 0.95); }
 html.dark .obs-topo-node-sub { fill: rgba(180, 180, 180, 0.95); }
 
 /* 业务观测页 Agent 协作拓扑：横向展示，可缩放、平移 */
