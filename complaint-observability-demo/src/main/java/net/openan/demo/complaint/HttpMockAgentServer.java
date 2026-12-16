@@ -204,9 +204,12 @@ final class HttpMockAgentServer implements AutoCloseable {
                             if (!(request instanceof org.a2aproject.sdk.spec.MessageSendParams params) || params.message() == null)
                                 return Map.of();
                             Message message = params.message();
+                            String targetAgent = System.getProperty("demo.scenario", "complaint").startsWith("ig")
+                                    && message.metadata() != null
+                                    ? String.valueOf(message.metadata().getOrDefault("demo.agent", agentName)) : agentName;
                             Map<String, Object> values = new LinkedHashMap<>(MockAgentRouter.taskAttributes(
-                                    agentName, message.metadata() == null ? Map.of() : message.metadata()));
-                            values.putAll(A2AObservationAttributes.inbound(agentName, card.version(), message));
+                                    targetAgent, message.metadata() == null ? Map.of() : message.metadata()));
+                            values.putAll(A2AObservationAttributes.inbound(targetAgent, card.version(), message));
                             values.put("operation.name", operation);
                             return values;
                         }, (operation, request, response, span) -> {
