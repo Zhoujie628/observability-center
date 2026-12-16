@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { getObsConfig, isObsApiConfigured, loadRuntimeConfig } from '../lib/config';
 import { createObsClient } from '../services/obs-api';
 import { buildCharts, buildListMeta, buildListTask, buildTask } from '../services/obs-adapter';
 import { fetchRunMetrics } from '../services/prom-query';
+
+// 单次加载的运行条数上限：防止接口异常（游标不前进）时无限翻页
+const MAX_LIST_ROWS = 5000;
 
 /**
  * 数据源 Hook。
@@ -19,6 +22,8 @@ export function useCollabTasks() {
     const [state, setState] = useState({ loading: true, error: null, dataset: null, source: null });
     const [detail, setDetail] = useState({ loading: false, error: null, task: null, id: null });
     const seq = useRef(0);
+    // 列表的时间窗口（{ from }，ISO 时间）：由列表页按周期类型设置
+    const rangeRef = useRef(null);
 
     const reload = useCallback(async () => {
         const my = ++seq.current;
@@ -39,18 +44,29 @@ export function useCollabTasks() {
             const client = createObsClient(cfg);
             // 先标记数据源：即使请求失败，UI 也能如实显示「查询服务 · 连接失败」，而不是误报成模拟数据
             setState((s) => ({ ...s, source: 'api' }));
-            const list = await client.listWorkflows({ limit: cfg.listLimit });
-            if (my !== seq.current) return;
+            // 时间窗口的起点由列表页按周期设置；接口按页返回，沿 nextCursor 继续取，直到窗口内的运行取完
+            const query = { limit: cfg.listLimit };
+            if (rangeRef.current?.from) query.from = rangeRef.current.from;
+            const items = [];
+            const seen = new Set();
+            let list = null;
+            let cursor = null;
+            do {
+                list = await client.listWorkflows(cursor ? { ...query, cursor } : query);
+                if (my !== seq.current) return;
+                items.push(...(list.items || []));
+                cursor = list.nextCursor || null;
+            } while (cursor && !seen.has(cursor) && items.length < MAX_LIST_ROWS && seen.add(cursor));
             const meta = buildListMeta(list);
             // 列表页只需要摘要；详情在用户选中后再拉
-            const tasks = (list.items || []).map(buildListTask);
+            const tasks = items.map(buildListTask);
             setState({
                 loading: false, error: null, source: 'api',
                 dataset: {
                     // 列表页"数据源"提示：API 模式必须显式给出，否则会回退成 'simulated' 误导
                     source: list.meta?.source || 'query-service',
                     shape: list.meta?.dataset || '',
-                    tasks, ...meta, meta: list.meta || {}, nextCursor: list.nextCursor ?? null,
+                    tasks, ...meta, meta: list.meta || {}, nextCursor: cursor,
                 },
             });
         } catch (e) {
@@ -59,7 +75,13 @@ export function useCollabTasks() {
         }
     }, []);
 
-    useEffect(() => { reload(); }, [reload]);
+    // 设置列表的时间窗口并重新加载；窗口没有变化时不重复请求（例如从详情页返回列表）。
+    // 页面首次打开也由列表页在这里触发加载
+    const setRange = useCallback((range) => {
+        if (rangeRef.current && rangeRef.current.from === range.from) return;
+        rangeRef.current = range;
+        reload();
+    }, [reload]);
 
     /**
      * 拉取某个运行的详情（trace / logs / metrics 并行）。标识用 traceId（每次执行的 trace 唯一）。
@@ -98,5 +120,5 @@ export function useCollabTasks() {
         }
     }, []);
 
-    return { ...state, reload, detail, loadDetail };
+    return { ...state, reload, setRange, detail, loadDetail };
 }

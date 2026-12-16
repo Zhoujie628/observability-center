@@ -101,6 +101,7 @@ export const en = {
     'ov.typeTable.e2e': 'E2E p95',
     'ov.typeTable.tokenCost': 'Token cost',
     'ov.typeTable.hint': 'Click a row to filter the execution list by type.',
+    'ov.typeTable.total': '{count} rows',
     'ov.trend.title': '{type} · Trend in period',
     'ov.trend.successRate': 'Business success rate',
     'ov.trend.automationRate': 'Automation rate',
@@ -113,6 +114,7 @@ export const en = {
     'ov.exec.filterAutomation': 'Automation',
     'ov.exec.resetColumns': 'Reset column widths',
     'ov.exec.resetColumnsTitle': 'Clear the saved column widths and restore the defaults',
+    'ov.col.index': 'No.',
     'ov.col.workflow': 'Workflow',
     'ov.col.type': 'Type',
     'ov.col.status': 'Status',
@@ -135,6 +137,7 @@ export const en = {
     'ov.exec.businessTitle': 'View business metrics: workflow execution, negotiation and notifications, token usage',
     'ov.exec.note': 'Showing {shown} of {total} executions. Click a row for raw signals, or "{button}" for business metrics.',
     'ov.exec.noteRaw': 'Showing {shown} of {total} executions. Click a row for raw signals.',
+    'ov.exec.searchWorkflow': 'Search workflows',
 
     /* ── Business metrics page ── */
     'bv.back': '‹ Back to list',
