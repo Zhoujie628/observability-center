@@ -137,6 +137,8 @@ export function TopologyGraph({ task }) {
             <svg
                 ref={svgRef}
                 viewBox={`0 0 ${W} ${H}`}
+                width={W}
+                height={H}
                 className="obs-topo-svg"
                 role="img"
                 aria-label={t('rs.topo.aria')}
