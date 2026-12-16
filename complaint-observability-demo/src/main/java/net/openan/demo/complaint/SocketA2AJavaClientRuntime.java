@@ -354,7 +354,8 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
             span.attributes(A2AObservationAttributes.streamingEvent(card, params, event));
             logA2AResponse(params, event, span);
         } else {
-            span.attributes(Map.of("response", A2AObservationAttributes.response(event)));
+            String responseBody = A2AObservationAttributes.response(event);
+            span.attributes(Map.of("response", responseBody, "usage.output_tokens", A2AObservationAttributes.messageTokens(responseBody)));
             if (!operation.startsWith("SendStreamingMessage")) logA2AResponse(params, event, span);
         }
     }

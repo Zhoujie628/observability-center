@@ -186,19 +186,11 @@ final class MockAgentRouter {
                 String prompt = extractPrompt(content);
     PromptComplianceResult compliance = null;
     if (isTaskT(metadata)) {
-      taskT.beginUsage();
-      try { compliance = taskT.validate(prompt); }
-      finally {
-        Map<String, Object> usage = taskT.endUsage();
-        server.attributes(usage);
-        OfficialServerStream.recordUsage(usage);
-      }
+      compliance = taskT.validate(prompt);
     }
     if ("negotiation-t".equals(metadata.get("demo.extension.name"))) {
       boolean matched;
-      taskT.beginUsage();
       try (var scope = server.makeCurrent()) { matched = taskT.assessNegotiation(prompt); }
-      finally { server.attributes(taskT.endUsage()); }
       if (!matched) {
         server.error();
         return failure(agentName, step, skill, runId, started, "negotiation.invalid", "Negotiation request rejected");
@@ -376,10 +368,10 @@ final class MockAgentRouter {
       if ("diagnosis-failed".equals(caseName)) {
         return failure(agentName, step, skill, runId, started, "diagnosis.unavailable", "Simulated West network diagnostics unavailable after information exchange");
       }
-      return success(agentName, Case2BusinessScenario.westDiagnosis(), step, skill, runId, started);
+      return success(agentName, AgentModel.diagnose(observe, parent, agentName, prompt, Case2BusinessScenario.westDiagnosis()), step, skill, runId, started);
     }
     if ("East-GD NETSpirit".equals(agentName) && "双侧根因定位".equals(step)) {
-      return success(agentName, Case2BusinessScenario.responseFor(agentName, step, skill), step, skill, runId, started);
+      return success(agentName, AgentModel.diagnose(observe, parent, agentName, prompt, Case2BusinessScenario.responseFor(agentName, step, skill)), step, skill, runId, started);
     }
     if (transportWorkflow != null
         && agentName.equals("Transport Complaint Agent")
@@ -739,13 +731,8 @@ final class MockAgentRouter {
             String operation,
             String runId,
             ObservationSpan parent) {
-        taskT.beginUsage();
-        MetadataContent encoded;
-        Map<String, Object> usage;
-        try { encoded = taskT.encode("Execute " + operation + " for complaint " + runId); }
-        finally { usage = taskT.endUsage(); }
+        MetadataContent encoded = taskT.encode("Execute " + operation + " for complaint " + runId);
         Map<String, Object> metadata = new java.util.LinkedHashMap<>(encoded.buildMetadataContent());
-        if (!usage.isEmpty()) metadata.put("demo.prompt_usage", usage);
         String taskId = UUID.randomUUID().toString();
         if (traceParents != null) {
             traceParents.register(taskId, parent);
