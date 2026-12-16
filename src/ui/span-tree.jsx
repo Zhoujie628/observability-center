@@ -11,9 +11,9 @@ export function SpanTree({ task, onSelectSpan, sel }) {
     const spans = task.trace?.spans || [];
     const total = Math.max(task.durationMs, 1);
     const [treeOpen, setTreeOpen] = useState({});
-    const { roots, children, byId, parentOf } = buildSpanTree(spans);
+    const { roots, children } = buildSpanTree(spans);
     // 行归属 Agent（口径见 trace-metrics spanAgentOf）：没有 agent 属性的 span 为 ''，行上显示「—」，不计入 Agent 数
-    const agentBySpan = new Map(spans.map((s) => [s.spanID, spanAgentOf(s, byId, parentOf)]));
+    const agentBySpan = new Map(spans.map((s) => [s.spanID, spanAgentOf(s)]));
 
     // 统计条：Span 总数 / 错误 Span / 协作智能体 + 父子树一键收起/展开
     const parentSpans = spans.filter((s) => (children.get(s.spanID) || []).length > 0);

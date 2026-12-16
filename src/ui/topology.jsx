@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { agentLabel, listSeparator, t } from '../i18n';
 import { fmtMs } from '../lib/format';
-import { buildSpanTree } from '../lib/span';
 import { deriveAgentTopology } from '../services/agent-topology';
 import { businessMetrics, spanAgentOf } from '../services/trace-metrics';
 
@@ -55,12 +54,11 @@ export function TopologyGraph({ task }) {
     const biz = useMemo(() => businessMetrics(task), [task]);
     const { layers, edges, backEdges } = deriveAgentTopology(spans, biz.calls, biz.agents);
     const tokens = tokenByAgent(task.signals);
-    // 节点 span / 错误数与 Trace 树行 chip 同口径（spanAgentOf：CLIENT 协议 span 归发起方、
-    // 步骤 span 归 owner_agent）；无归属的（workflow 根、流 end span）不计入任何节点
-    const { byId, parentOf } = buildSpanTree(spans);
+    // 节点 span / 错误数与 Trace 树行 chip 同口径（spanAgentOf：gen_ai.agent.name 即该 span 的
+    // 业务角色，CLIENT=发起方 / SERVER=接收方 / 步骤=owner_agent）；无归属的不计入任何节点
     const nodeStats = new Map();
     for (const s of spans) {
-        const agent = spanAgentOf(s, byId, parentOf);
+        const agent = spanAgentOf(s);
         if (!agent) continue;
         const e = nodeStats.get(agent) || { spans: 0, errors: 0 };
         e.spans += 1;

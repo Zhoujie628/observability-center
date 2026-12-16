@@ -1,7 +1,6 @@
 import React from 'react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { t } from '../i18n';
-import { buildSpanTree } from '../lib/span';
 import { spanAgentOf } from '../services/trace-metrics';
 import { IdChip } from '../ui/common';
 import { AttrInspector } from '../ui/inspector';
@@ -9,9 +8,6 @@ import { SpanTree } from '../ui/span-tree';
 
 export function TraceContent({ task, onJumpToLog = null }) {
     const [sel, setSel] = useState(null);
-    const spans = task.trace?.spans || [];
-    // 行归属 Agent 与左侧 SpanTree 同口径（属性查看器标题用），byId/parentOf 来自树的最终父子关系
-    const { byId, parentOf } = useMemo(() => buildSpanTree(spans), [spans]);
     const logsBySpan = new Map();
     for (const l of task.logs || []) {
         if (!l.spanID) continue;
@@ -22,7 +18,7 @@ export function TraceContent({ task, onJumpToLog = null }) {
         kind: 'span',
         id: s.spanID,
         attrs: s.tags || {},
-        agent: spanAgentOf(s, byId, parentOf),
+        agent: spanAgentOf(s),
         spanRef: s,
         spanLogs: logsBySpan.get(s.spanID) || [],
         totalMs: Math.max(task.durationMs, 1),
