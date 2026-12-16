@@ -50,7 +50,7 @@ Portal[OpenAN Portal 插件] -->|POST /api/v1/observability/workflows| Query[Obs
 
 通用查询使用 Prometheus 中的实际名称；OTLP 写入时可能按单位添加后缀，例如 Gauge `queue_depth` 的单位为 `1` 时，本地 Prometheus 3.7.3 将其转换为 `queue_depth_ratio`。
 
-窗口为 `(from,to]`，最长 24 小时，最多回看一小时寻找基线。Counter 和 Histogram 按业务标签分组并分别计算每个实例和累计周期；native Histogram 返回 `count`、`sum` 和 `average`，`buckets` 返回非累计桶的下界、上界、边界类型及窗口计数（边界类型沿用 Prometheus 的 0/1/2/3 编码）。Gauge 按实例返回窗口内最后一个样本及其时间，不自动对实例求和，也不保证该值仍然是当前值。缺失身份、起点或基线、重置或样本无效时，受影响组的值为 `null`。空结果不会被转换成零。非单调 Sum、Delta、经典 Histogram 窗口查询尚未实现。Histogram 的 count 须为非负且不下降；sum 可以随负值观测下降。
+窗口为 `(from,to]`。不超过 24 小时的窗口单片直查；更长跨度按 24 小时切片（片与片首尾相接、总片数最多 366，约一年）分别查询后按 dimensions 合并：Counter 对各片 value 求和，Histogram 合并各片 count、sum 与桶计数，Gauge 取观测时间最新的一片。每片最多回看一小时寻找基线。Counter 和 Histogram 按业务标签分组并分别计算每个实例和累计周期；native Histogram 返回 `count`、`sum` 和 `average`，`buckets` 返回非累计桶的下界、上界、边界类型及窗口计数（边界类型沿用 Prometheus 的 0/1/2/3 编码）。Gauge 按实例返回窗口内最后一个样本及其时间，不自动对实例求和，也不保证该值仍然是当前值。缺失身份、起点或基线、重置或样本无效时，受影响组的值为 `null`。空结果不会被转换成零。非单调 Sum、Delta、经典 Histogram 窗口查询尚未实现。Histogram 的 count 须为非负且不下降；sum 可以随负值观测下降。
 
 `quality.status` 当前始终为 `incomplete`：服务端无法证明进程最后的指标已成功送达。即使结果有数值，也只是已观测样本的贡献；`sampled_boundary` 表示窗口边界按采样估算。旧数据缺少 `instance` 或 `otel_start_ns` 时也无法计算完整值。数据源查询失败时返回 `sourceStatus.metric.status=unavailable`。窗口查询不会改变现有 run 接口或 Portal。
 
