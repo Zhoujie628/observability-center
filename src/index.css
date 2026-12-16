@@ -2179,7 +2179,10 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
 
 .obs-topo-svg-wrap { width: 100%; overflow-x: auto; }
 
-.obs-topo-svg { width: 100%; min-width: 320px; height: auto; display: block; }
+/* 按 viewBox 原始像素渲染（16px 即真 16px），不随列宽缩小；图比列宽时横向滚动，
+   窄于列宽时仍铺满（min-width）。缩放系数问题：width:100% 会把 580 宽的图压到 ~380px
+   列宽，字号被同比缩到 ~0.62（16px 实际 ~10px），改前字小即因此 */
+.obs-topo-svg { width: auto; min-width: 100%; height: auto; display: block; }
 
 .obs-topo-node-name { font-size: 16px; font-weight: 700; fill: currentColor; }
 
