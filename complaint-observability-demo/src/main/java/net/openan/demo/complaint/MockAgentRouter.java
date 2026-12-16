@@ -117,10 +117,12 @@ final class MockAgentRouter {
         String runId = String.valueOf(metadata.getOrDefault("demo.run_id", "unknown"));
         long started = System.nanoTime();
     Map<String, Object> attributes = taskAttributes(agentName, metadata);
+    Map<String, Object> clientAttributes = new LinkedHashMap<>(attributes);
+    clientAttributes.remove("gen_ai.agent.name");
     ObservationSpan client =
         traceParent == null
-                ? observe.trace("SendMessage", SignalKind.CLIENT, attributes)
-                : observe.trace("SendMessage", SignalKind.CLIENT, attributes, traceParent);
+                ? observe.trace("SendMessage", SignalKind.CLIENT, clientAttributes)
+                : observe.trace("SendMessage", SignalKind.CLIENT, clientAttributes, traceParent);
         try (client) {
       try (ObservationSpan server =
           observe.trace("SendMessage", SignalKind.SERVER, attributes, client)) {
@@ -883,8 +885,10 @@ final class MockAgentRouter {
             "gen_ai.agent.name",
             agentName);
         long started = System.nanoTime();
+    Map<String, Object> clientAttributes = new LinkedHashMap<>(attributes);
+    clientAttributes.put("gen_ai.agent.name", "Transport Complaint Agent");
     try (ObservationSpan client =
-            observe.trace("SendMessage", SignalKind.CLIENT, attributes, parent);
+            observe.trace("SendMessage", SignalKind.CLIENT, clientAttributes, parent);
         ObservationSpan server =
             observe.trace("SendMessage", SignalKind.SERVER, attributes, client)) {
             sleep(delayMillis);

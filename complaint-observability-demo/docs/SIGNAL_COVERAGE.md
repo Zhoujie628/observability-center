@@ -175,3 +175,5 @@ Invoke-RestMethod 'http://127.0.0.1:19200/a2at-logs-v2/_count'
 成功完成的四进程模拟场景没有人工介入：workflow 结束时标记 `workflow.automated=true`，已完成的 step 和 substep 标记对应的 `automated=true`。失败并不等于转人工，Demo 对失败或未知状态不填写该字段；如果业务真实发生人工介入，应由业务侧提供 `false`。只有 workflow 自动化状态作为 workflow 指标维度，step 和 substep 状态仅用于 Trace 和日志。
 
 日志事件名使用 OpenTelemetry LogRecord 的 `EventName`，Data Prepper 2.17.0 将其存为 OpenSearch 顶层 `eventName`；查询服务继续兼容旧日志的 `attributes.event.name`。升级采集组件前不要部署移除了重复属性的 SDK。
+
+HTTP 调用的 CLIENT span 使用发起调用的业务角色作为 `gen_ai.agent.name`，SERVER span 使用接收请求的业务角色；Workflow Engine 所在角色发起的请求使用该角色名称。部分 benchmark 角色共用进程时，SERVER 从请求中的目标业务角色确定名称。无法确定发起方的内存模式 CLIENT span 省略该属性。

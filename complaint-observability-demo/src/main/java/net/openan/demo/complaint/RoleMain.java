@@ -113,7 +113,7 @@ public final class RoleMain {
                         new A2ATransport(
                                 List.of(transport, west, east, selectedOmc, waimo),
                                 new SocketA2AJavaClientRuntime(
-                                        config.getSendTimeoutSeconds(), observe, null, traceParents),
+                                        config.getSendTimeoutSeconds(), observe, null, traceParents, null, spec.agentName()),
                                 config),
                         config);
                 client = new LocalTaskWorkflowEngineClient(new HttpWorkflowEngineClient(ownedClient), observe, spec.agentName(), traceParents);
@@ -134,7 +134,7 @@ public final class RoleMain {
                     WorkflowEngineClientConfig config = clientConfig();
                     ownedClient = DefaultWorkflowEngineClient.owning(
                             new A2ATransport(List.of(card(RoleSpec.TRANSPORT, "demo.transport.url")),
-                                    new SocketA2AJavaClientRuntime(config.getSendTimeoutSeconds(), observe, null, traceParents), config),
+                                    new SocketA2AJavaClientRuntime(config.getSendTimeoutSeconds(), observe, null, traceParents, null, spec.agentName()), config),
                             config);
                     client = new HttpWorkflowEngineClient(ownedClient);
                 }
@@ -180,7 +180,7 @@ public final class RoleMain {
                                             observe,
                                             null,
                                             traceParents,
-                                            diagnosisCallbacks),
+                                            diagnosisCallbacks, spec.agentName()),
                                     config),
                             config);
                     client = new LocalTaskWorkflowEngineClient(new HttpWorkflowEngineClient(ownedClient), observe, spec.agentName(), traceParents);
