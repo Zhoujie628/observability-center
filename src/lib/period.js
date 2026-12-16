@@ -6,11 +6,20 @@
 
 const pad = (n) => String(n).padStart(2, '0');
 
-/** 周期键：day `YYYY-MM-DD`、week `YYYY-Wnn`、month `YYYY-MM`、quarter `YYYY-Qn`、year `YYYY`。 */
+/** ISO 周的 key（如 2026-W53）：周一开始，年份取本周四所在的年份；第 1 周是包含 1 月 4 日的那一周。
+ *  周期的边界按周一开始，key 也必须按同一个规则算，否则跨年的周会被拆成两个周期。 */
+function weekKeyOf(date) {
+    const monday = periodStart('week', date);
+    const year = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3).getFullYear();
+    const first = periodStart('week', new Date(year, 0, 4));
+    return `${year}-W${pad(1 + Math.round((monday - first) / 604800000))}`;
+}
+
+/** 周期键：day `YYYY-MM-DD`、week `YYYY-Wnn`（ISO 周）、month `YYYY-MM`、quarter `YYYY-Qn`、year `YYYY`。 */
 export function periodKeyOf(type, date) {
     const d = new Date(date);
     if (type === 'day') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    if (type === 'week') { const onejan = new Date(d.getFullYear(), 0, 1); const week = Math.ceil(((d - onejan) / 86400000 + onejan.getDay() + 1) / 7); return `${d.getFullYear()}-W${pad(week)}`; }
+    if (type === 'week') return weekKeyOf(d);
     if (type === 'month') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
     if (type === 'quarter') return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
     if (type === 'year') return `${d.getFullYear()}`;
@@ -44,7 +53,7 @@ export function keyToDate(key, type) {
     if (type === 'day') return new Date(key + 'T00:00:00');
     if (type === 'month') return new Date(key + '-01T00:00:00');
     if (type === 'year') return new Date(key + '-01-01T00:00:00');
-    if (type === 'week') { const m = key.match(/^(\d{4})-W(\d{2})$/); if (m) { const onejan = new Date(Number(m[1]), 0, 1); return new Date(Number(m[1]), 0, 1 + (Number(m[2]) - 1) * 7 + (1 - (onejan.getDay() || 7))); } return new Date(); }
+    if (type === 'week') { const m = key.match(/^(\d{4})-W(\d{2})$/); if (m) { const first = periodStart('week', new Date(Number(m[1]), 0, 4)); return new Date(first.getFullYear(), first.getMonth(), first.getDate() + (Number(m[2]) - 1) * 7); } return new Date(); }
     if (type === 'quarter') { const m = key.match(/^(\d{4})-Q(\d)$/); if (m) return new Date(Number(m[1]), (Number(m[2]) - 1) * 3, 1); return new Date(); }
     return new Date();
 }

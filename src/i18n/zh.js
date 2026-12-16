@@ -101,6 +101,7 @@ export const zh = {
     'ov.typeTable.e2e': 'E2E p95',
     'ov.typeTable.tokenCost': 'token 成本',
     'ov.typeTable.hint': '点击行按类型筛选下方执行列表。',
+    'ov.typeTable.total': '共 {count} 条数据',
     'ov.trend.title': '{type} · 期内趋势',
     'ov.trend.successRate': '业务成功率',
     'ov.trend.automationRate': '自动化率',
@@ -113,6 +114,7 @@ export const zh = {
     'ov.exec.filterAutomation': '自动化',
     'ov.exec.resetColumns': '重置列宽',
     'ov.exec.resetColumnsTitle': '清除已保存的列宽',
+    'ov.col.index': '序号',
     'ov.col.workflow': '工作流名称',
     'ov.col.type': '类型',
     'ov.col.status': '状态',
@@ -135,6 +137,7 @@ export const zh = {
     'ov.exec.businessTitle': '查看业务观测：工作流执行、协商与通知、Token 用量',
     'ov.exec.note': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号，点击「{button}」进入业务指标页面。',
     'ov.exec.noteRaw': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号。',
+    'ov.exec.searchWorkflow': '搜索工作流名称',
 
     /* ── 业务观测页面 ── */
     'bv.back': '‹ 返回列表',

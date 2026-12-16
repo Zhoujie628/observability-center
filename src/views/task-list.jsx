@@ -1,15 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { taskTypeLabel, t, useLocale, workflowTitle } from '../i18n';
 import { fmtAgo, fmtMs, fmtTime } from '../lib/format';
 import { keyToDate, periodKeyOf, periodStart, periodEnd } from '../lib/period';
 import { explainNetworkError, summarizeNetworkError } from '../lib/net-error';
 import { BizKpi, StatusPill } from '../ui/common';
-import { IconRefresh } from '../ui/icons';
+import { IconFilter, IconRefresh, IconSearch } from '../ui/icons';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 
 /** 执行列表的列：表头与数据行共用，顺序即渲染顺序。文案键见 i18n/zh.js、i18n/en.js。 */
 const COLUMNS = [
-    // 每列的宽度是表格宽度的百分比，合计 100；名称列放不下的文字换行，操作列的按钮靠右
+    // 每列的宽度都是表格宽度的百分比，合计 100；名称列放不下的文字换行，操作列的按钮靠右
+    { key: 'index', labelKey: 'ov.col.index', percent: 4 },
     { key: 'task', labelKey: 'ov.col.workflow', percent: 18 },
     { key: 'type', labelKey: 'ov.col.type', percent: 12 },
     { key: 'status', labelKey: 'ov.col.status', percent: 7 },
@@ -18,7 +19,7 @@ const COLUMNS = [
     { key: 'steps', labelKey: 'ov.col.steps', percent: 6 },
     { key: 'automated', labelKey: 'ov.col.automation', percent: 11 },
     { key: 'token', labelKey: 'ov.col.token', percent: 7 },
-    { key: 'actions', labelKey: 'ov.col.actions', percent: 22 },
+    { key: 'actions', labelKey: 'ov.col.actions', percent: 18 },
 ];
 const COLUMN_PERCENTS = Object.fromEntries(COLUMNS.map((column) => [column.key, column.percent]));
 const COLUMN_STORAGE_KEY = 'openan.observation-center.task-list.columnPercents';
@@ -44,12 +45,38 @@ const PERIOD_TYPES = [
     { key: 'quarter', labelKey: 'ov.period.quarter' },
     { key: 'year', labelKey: 'ov.period.year' },
 ];
-/** 周期下拉框至少展示的周期数（含当前周期）。 */
-const MIN_PERIODS = 4;
+/** 每种维度下周期下拉框展示的周期数（含当前周期）：日、周 30 个，月 12 个，季、年 4 个。 */
+const PERIOD_OPTIONS = { day: 30, week: 30, month: 12, quarter: 4, year: 4 };
 
 const pad = (n) => String(n).padStart(2, '0');
 
 function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+/** 本地时间的日期（YYYY-MM-DD）和本地时间与 UTC 的偏移（±HH:MM，东八区是 +08:00）。 */
+function localDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+function zoneOffset(d) {
+    const minutes = Math.abs(d.getTimezoneOffset());
+    return `${d.getTimezoneOffset() > 0 ? '-' : '+'}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+/**
+ * 列表的时间窗口：从上一周期的起点到所选周期的终点，起点包含、终点不包含。
+ * 多取上一个周期是为了页面的环比；两个相邻的周期不会共用同一次运行。
+ * 周期的起点都是本地时间的零点，所以只传日期，并用 timeZoneOffset 说明按哪个时区划分一天；
+ * 夏令时切换当天两个边界的偏移不同，这时改传带时区的本地时间。
+ */
+function listWindow(type, key) {
+    const start = periodStart(type, keyToDate(key, type));
+    const end = periodEnd(type, start);
+    const from = periodStart(type, keyToDate(prevPeriodKey(type, start), type));
+    const to = end;
+    if (zoneOffset(from) === zoneOffset(to)) {
+        return { from: localDate(from), to: localDate(to), timeZoneOffset: zoneOffset(to) };
+    }
+    const stamp = (x) => `${localDate(x)}T${pad(x.getHours())}:${pad(x.getMinutes())}:${pad(x.getSeconds())}${zoneOffset(x)}`;
+    return { from: stamp(from), to: stamp(to) };
+}
 
 /** 趋势图 X 轴的刻度文字：两端各一个，中间按周期等分再放几个；随周期类型变化。 */
 function xAxisLabels(type, period, tFn) {
@@ -90,38 +117,26 @@ function periodMeta(type, date, tFn) {
     return { start, end, done, range, progress };
 }
 
-/** 周期下拉框的选项。其中包含文案（range / progress），所以语言变化时需要重新计算。 */
-function buildPeriods(allTasks, type, tFn) {
-    const set = new Set();
+/** 周期下拉框的选项：最近 PERIOD_OPTIONS[type] 个周期，按日历生成，当前周期排第一，与是否有数据无关。
+ *  其中包含文案（range / progress），所以语言变化时需要重新计算。 */
+function buildPeriods(type, tFn) {
     const nowKey = periodKeyOf(type, new Date());
-    set.add(nowKey);
-    for (const t of allTasks) {
-        if (!t.startedAt) continue;
-        set.add(periodKeyOf(type, t.startedAt));
-    }
-    // 下拉框至少保留 MIN_PERIODS 个周期：当前周期和从它往前连续推的 3 个周期始终在列，即使这些周期没有数据
-    let cursor = nowKey;
-    for (let i = 1; i < MIN_PERIODS; i++) {
-        const prevKey = prevPeriodKey(type, keyToDate(cursor, type));
-        if (!prevKey || prevKey === cursor) break;
-        set.add(prevKey);
-        cursor = prevKey;
-    }
-    const keys = [...set].sort().reverse();
     const nowMeta = periodMeta(type, new Date(), tFn);
+    const keys = [nowKey];
+    while (keys.length < PERIOD_OPTIONS[type]) {
+        const prevKey = prevPeriodKey(type, keyToDate(keys[keys.length - 1], type));
+        if (!prevKey || prevKey === keys[keys.length - 1]) break;
+        keys.push(prevKey);
+    }
     return keys.map((key) => {
         const isCurrent = key === nowKey;
         const s = isCurrent ? nowMeta.start : periodStart(type, keyToDate(key, type));
         const e = isCurrent ? nowMeta.end : periodEnd(type, keyToDate(key, type));
-        let range, progress;
-        if (isCurrent) {
-            range = nowMeta.range;
-            progress = nowMeta.progress;
-        } else {
-            range = `${fmtDate(s)} ~ ${fmtDate(new Date(e - 86400000))}`;
-            progress = '';
-        }
-        return { key, label: key, done: isCurrent ? nowMeta.done : true, range, progress, start: s, end: e };
+        return {
+            key, label: key, done: isCurrent ? nowMeta.done : true,
+            range: isCurrent ? nowMeta.range : `${fmtDate(s)} ~ ${fmtDate(new Date(e - 86400000))}`,
+            progress: isCurrent ? nowMeta.progress : '', start: s, end: e,
+        };
     });
 }
 
@@ -196,41 +211,83 @@ function compareRows(a, b, key, dir) {
     return dir === 'asc' ? result : -result;
 }
 
-/** 趋势折线图：本期实线 + 上期虚线，可选 SLO 阈值线（与参考 HTML 的 lineChart 一致）。 */
-function LineChart({ cur, prev, fmtY, threshold }) {
+/** Y 轴的上限：不小于数据的最大值，取 1、2、2.5、5 乘以 10 的整数次幂，刻度落在整洁的数上。 */
+function niceMax(value) {
+    const pow = 10 ** Math.floor(Math.log10(Math.max(value, 1)));
+    return [1, 2, 2.5, 5, 10].map((m) => m * pow).find((candidate) => candidate >= value) || 10 * pow;
+}
+
+/** 毫秒换成秒的刻度文字：100 秒以上取整，其余保留一位小数。 */
+function fmtSeconds(ms) {
+    const s = ms / 1000;
+    return `${s >= 100 ? Math.round(s) : Number(s.toFixed(1))}s`;
+}
+
+/** 趋势图每个数据点对应的时间段起点；一个点覆盖的时间越长，文字越粗：按月、按日或到分钟。 */
+function bucketLabel(time, hours) {
+    if (hours >= 24 * 20) return `${time.getFullYear()}-${pad(time.getMonth() + 1)}`;
+    if (hours >= 24) return `${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
+    return `${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
+/** 趋势折线图：本期实线 + 上期虚线，可选 SLO 阈值线。Y 轴从 0 开始，上限取 yMax 或数据的最小整洁上限；
+ *  鼠标悬停时标出最接近的数据点，并显示它的时间（X 轴）和两期的数值（Y 轴）。 */
+function LineChart({ cur, prev, fmtY, fmtTip, threshold, yMax, xLabel }) {
     const w = 320, h = 92;
+    const [hover, setHover] = useState(null);
     const all = [...cur, ...prev].filter((v) => v != null);
     // 无数据时仍按同一画幅渲染：期内趋势卡片是对左侧「按工作流类型」卡片限高的基准，高度不能随数据有无而变
     const empty = all.length === 0;
-    let min = empty ? 0 : Math.min(...all), max = empty ? 1 : Math.max(...all);
-    if (threshold != null) { min = Math.min(min, threshold); max = Math.max(max, threshold); }
-    const p = (max - min) * 0.15 || 1;
-    min -= p; max += p;
+    const top = yMax ?? niceMax(Math.max(...all));
     const n = cur.length;
     const x = (i) => 8 + (i / Math.max(1, n - 1)) * (w - 16);
-    const y = (v) => h - 18 - ((v - min) / (max - min)) * (h - 30);
+    const y = (v) => h - 18 - (v / top) * (h - 30);
     const path = (arr) => { let d = ''; arr.forEach((v, i) => { if (v != null) d += `${d ? ' L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; }); return d; };
+    // 鼠标在图中的位置换算成最接近的数据点
+    const onMove = (event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        const px = ((event.clientX - box.left) / box.width) * w;
+        setHover(Math.max(0, Math.min(n - 1, Math.round(((px - 8) / (w - 16)) * Math.max(1, n - 1)))));
+    };
+    const at = hover == null ? null : { x: x(hover), cur: cur[hover], prev: prev[hover] };
     return (
-        <svg className="obs-chart-svg" viewBox={`0 0 ${w} ${h}`}>
-            {[0, 0.5, 1].map((t) => {
-                const v = min + (max - min) * t;
-                return (
-                    <g key={t}>
-                        <line x1="8" x2={w - 8} y1={y(v)} y2={y(v)} stroke="currentColor" strokeOpacity="0.15" />
-                        <text x={w - 8} y={y(v) - 3} textAnchor="end" fontSize="10" fillOpacity="0.5">{empty ? '' : fmtY(v)}</text>
+        <div className="obs-chart-plot">
+            <svg className="obs-chart-svg" viewBox={`0 0 ${w} ${h}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+                {[0, 0.5, 1].map((f) => {
+                    const v = top * f;
+                    return (
+                        <g key={f}>
+                            <line x1="8" x2={w - 8} y1={y(v)} y2={y(v)} stroke="currentColor" strokeOpacity="0.15" />
+                            <text x={w - 8} y={y(v) - 3} textAnchor="end" fontSize="10" fillOpacity="0.5">{empty ? '' : fmtY(v)}</text>
+                        </g>
+                    );
+                })}
+                {empty && <text x={w / 2} y={h / 2} textAnchor="middle" fontSize="12" fillOpacity="0.5">{t('ov.noData')}</text>}
+                {!empty && threshold != null && (
+                    <>
+                        <line x1="8" x2={w - 8} y1={y(threshold)} y2={y(threshold)} stroke="#d97706" strokeDasharray="4 3" />
+                        <text x="12" y={y(threshold) - 3} fontSize="10" fill="#d97706">SLO {threshold}%</text>
+                    </>
+                )}
+                {!empty && <path d={path(prev)} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.5" strokeDasharray="3 3" />}
+                {!empty && <path d={path(cur)} fill="none" stroke="#2563eb" strokeWidth="2" strokeLinejoin="round" />}
+                {at && !empty && (
+                    <g>
+                        <line x1={at.x} x2={at.x} y1={8} y2={h - 18} stroke="currentColor" strokeOpacity="0.35" strokeDasharray="2 3" />
+                        {at.prev != null && <circle cx={at.x} cy={y(at.prev)} r={3} fill="currentColor" fillOpacity="0.5" />}
+                        {at.cur != null && <circle cx={at.x} cy={y(at.cur)} r={3.5} fill="#2563eb" />}
                     </g>
-                );
-            })}
-            {empty && <text x={w / 2} y={h / 2} textAnchor="middle" fontSize="12" fillOpacity="0.5">{t('ov.noData')}</text>}
-            {!empty && threshold != null && (
-                <>
-                    <line x1="8" x2={w - 8} y1={y(threshold)} y2={y(threshold)} stroke="#d97706" strokeDasharray="4 3" />
-                    <text x="12" y={y(threshold) - 3} fontSize="10" fill="#d97706">SLO {threshold}%</text>
-                </>
+                )}
+            </svg>
+            {at && !empty && (
+                // 提示框跟着数据点左右移动，两端收进来一些，避免伸出卡片
+                <div className="obs-chart-tip" style={{ left: `${Math.max(24, Math.min(76, (at.x / w) * 100))}%` }}>
+                    <div className="obs-chart-tip-time">{xLabel(hover)}</div>
+                    <div className="obs-chart-tip-row"><span><i className="obs-chart-tip-dot obs-chart-tip-dot-cur" />{t('ov.trend.current')}</span><b>{at.cur != null ? fmtTip(at.cur) : '—'}</b></div>
+                    <div className="obs-chart-tip-row"><span><i className="obs-chart-tip-dot" />{t('ov.trend.previous')}</span><b>{at.prev != null ? fmtTip(at.prev) : '—'}</b></div>
+                </div>
             )}
-            {!empty && <path d={path(prev)} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.5" strokeDasharray="3 3" />}
-            {!empty && <path d={path(cur)} fill="none" stroke="#2563eb" strokeWidth="2" strokeLinejoin="round" />}
-        </svg>
+        </div>
     );
 }
 
@@ -254,6 +311,22 @@ function buildTrend(taskList, type, period, metric, points) {
 
 const TREND_POINTS = { day: 24, week: 7, month: 30, quarter: 13, year: 12 };
 const SLO = 99;
+
+/** 按工作流类型表格的列，以及首次点击表头时的排序方向：序号是行号，不参与排序；类型是文字列，先升序；其余是数值列，先降序。 */
+const TYPE_COLUMNS = [
+    { key: 'index', labelKey: 'ov.col.index' },
+    { key: 'name', labelKey: 'ov.typeTable.type', first: 'asc' },
+    { key: 'total', labelKey: 'ov.typeTable.executions', first: 'desc' },
+    { key: 'successRate', labelKey: 'ov.typeTable.successRate', first: 'desc' },
+    { key: 'automationRate', labelKey: 'ov.typeTable.automationRate', first: 'desc' },
+    { key: 'p95', labelKey: 'ov.typeTable.e2e', first: 'desc' },
+    { key: 'perWfToken', labelKey: 'ov.typeTable.tokenCost', first: 'desc' },
+];
+
+function compareTypes(a, b, { key, dir }) {
+    const result = key === 'name' ? a.name.localeCompare(b.name) : (a[key] || 0) - (b[key] || 0);
+    return dir === 'asc' ? result : -result;
+}
 
 function DeltaPill({ cur, prev, unit, good, showPrev = true, prevFmt = (v) => fmtInt(Math.round(v)) }) {    if (!prev) {
         return (
@@ -284,12 +357,20 @@ function DeltaPill({ cur, prev, unit, good, showPrev = true, prevFmt = (v) => fm
     );
 }
 
-export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, onReload, periodType, periodKey, onPeriodTypeChange, onPeriodKeyChange }) {
+export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, onReload, onRangeChange, periodType, periodKey, onPeriodTypeChange, onPeriodKeyChange }) {
     const [statusFilter, setStatusFilter] = useState('all');
     const [typeFilter, setTypeFilter] = useState('all');
     const [autoFilter, setAutoFilter] = useState('all');
+    // 工作流名称列的搜索词：对工作流名称做模糊匹配
+    const [nameQuery, setNameQuery] = useState('');
+    // 表头里打开的筛选：'task' 是搜索框，其余是下拉选项；null 表示都收起
+    const [openFilter, setOpenFilter] = useState(null);
+    // 执行列表的表格：类型下拉框的高度以它为上限
+    const listRef = useRef(null);
     // 执行列表的排序：{ key: 列, dir: asc | desc }；null 表示按接口返回的顺序
     const [sort, setSort] = useState(null);
+    // 按工作流类型表格的排序：null 表示按执行次数从多到少
+    const [typeSort, setTypeSort] = useState(null);
     const { widths, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp, resetColumn, resetAll } =
         useResizableColumns(COLUMN_STORAGE_KEY, COLUMN_PERCENTS);
     const gridTemplate = useMemo(() => buildGridTemplate(widths), [widths]);
@@ -298,8 +379,12 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
     // 订阅语言变化：门户切换语言时整页重新渲染
     const locale = useLocale();
 
-    const periods = useMemo(() => buildPeriods(allTasks, periodType, t), [allTasks, periodType, locale]);
+    const periods = useMemo(() => buildPeriods(periodType, t), [periodType, locale]);
     const currentPeriod = periods.find((p) => p.key === periodKey) || periods[0] || { key: '', label: '' };
+
+    // 选中的周期决定列表的时间窗口：切换日 / 周 / 月 / 季 / 年，或在下拉框重新选择周期，都按新的窗口重新取数
+    const listRange = useMemo(() => (currentPeriod.key ? listWindow(periodType, currentPeriod.key) : null), [periodType, currentPeriod.key]);
+    useEffect(() => { if (listRange) onRangeChange?.(listRange); }, [listRange, onRangeChange]);
 
     const tasks = useMemo(() => allTasks.filter((t) => inPeriod(t, periodType, currentPeriod.key)), [allTasks, periodType, currentPeriod]);
 
@@ -335,11 +420,26 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
             prev: computeMetrics(prevMap[tt] || []),
         })).sort((a, b) => b.total - a.total);
     }, [tasks, prevTasks, locale]);
+    // 表头没有点击排序时按执行次数从多到少
+    const typeRows = useMemo(() => (typeSort ? [...taskTypes].sort((a, b) => compareTypes(a, b, typeSort)) : taskTypes), [taskTypes, typeSort]);
+    const toggleTypeSort = (key) => setTypeSort((s) => (s && s.key === key
+        ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: TYPE_COLUMNS.find((column) => column.key === key).first }));
 
     const total = cur.total;
 
+    // 类型下拉框的选项：当前周期里出现过的类型；选中的类型此刻没有执行时也保留，下拉框不会跳回「全部」
+    const typeOptions = useMemo(() => {
+        const keys = [...new Set(tasks.map((task) => task.taskType).filter(Boolean))].sort((a, b) => taskTypeLabel(a).localeCompare(taskTypeLabel(b)));
+        if (typeFilter !== 'all' && !keys.includes(typeFilter)) keys.push(typeFilter);
+        return keys;
+    }, [tasks, typeFilter, locale]);
+
+    // 工作流名称列的搜索：对显示的工作流名称做不区分大小写的模糊匹配。
     // 状态筛选的三类互斥：成功 / 失败 / 已取消；自动化筛选分为全自动 / 含人工，未上报的执行按全自动计
+    const needle = nameQuery.trim().toLowerCase();
     const filtered = tasks.filter((t) => {
+        if (needle && !workflowTitle(t).toLowerCase().includes(needle)) return false;
         if (statusFilter === 'ok' && (t.status === 'error' || t.status === 'cancelled')) return false;
         if (statusFilter === 'error' && t.status !== 'error') return false;
         if (statusFilter === 'cancelled' && t.status !== 'cancelled') return false;
@@ -352,6 +452,38 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
     const toggleSort = (key) => setSort((s) => (s && s.key === key
         ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
         : { key, dir: FIRST_SORT_DIR[key] || 'asc' }));
+
+    // 类型下拉框打开时，从表头下方到表格底部的距离就是它的最大高度，更多的类型在框内滚动
+    const typeMenuMaxHeight = (() => {
+        const list = openFilter === 'type' ? listRef.current : null;
+        const head = list ? list.querySelector('.obs-task-head') : null;
+        return list && head ? Math.max(0, list.clientHeight - head.offsetHeight - 18) : undefined;
+    })();
+
+    // 表头的筛选入口：名称列是搜索，类型、状态、自动化列是下拉选项；empty 是「没有筛选」时对应的值
+    const headFilters = {
+        task: { icon: 'search', title: t('ov.exec.searchWorkflow'), value: nameQuery.trim(), empty: '' },
+        type: {
+            icon: 'filter', title: t('ov.col.type'), value: typeFilter, empty: 'all', onChange: setTypeFilter, nowrap: true,
+            options: [['all', t('common.all')], ...typeOptions.map((key) => [key, taskTypeLabel(key)])],
+        },
+        status: {
+            icon: 'filter', title: t('ov.exec.filterStatus'), value: statusFilter, empty: 'all', onChange: setStatusFilter,
+            options: [['all', 'common.all'], ['ok', 'common.status.success'], ['error', 'common.status.failed'], ['cancelled', 'common.status.cancelled']]
+                .map(([value, key]) => [value, t(key)]),
+        },
+        automated: {
+            icon: 'filter', title: t('ov.exec.filterAutomation'), value: autoFilter, empty: 'all', onChange: setAutoFilter,
+            options: [['all', 'common.all'], ['auto', 'common.auto.full'], ['manual', 'common.auto.manual']].map(([value, key]) => [value, t(key)]),
+        },
+    };
+    // 点击筛选图标和弹出层以外的位置时收起弹出层
+    useEffect(() => {
+        if (!openFilter) return undefined;
+        const close = (event) => { if (!event.target.closest?.('.obs-head-filter-wrap')) setOpenFilter(null); };
+        document.addEventListener('pointerdown', close);
+        return () => document.removeEventListener('pointerdown', close);
+    }, [openFilter]);
 
     return (
         <div className="obs-body">
@@ -375,7 +507,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                 <div className="obs-list-tools">
                     <div className="obs-filter">
                         {PERIOD_TYPES.map((pt) => (
-                            <button key={pt.key} type="button" className={`obs-filter-btn ${periodType === pt.key ? 'obs-filter-btn-active' : ''}`} onClick={() => onPeriodTypeChange(pt.key, buildPeriods(allTasks, pt.key, t)[0]?.key || '')}>{t(pt.labelKey)}</button>
+                            <button key={pt.key} type="button" className={`obs-filter-btn ${periodType === pt.key ? 'obs-filter-btn-active' : ''}`} onClick={() => onPeriodTypeChange(pt.key, periodKeyOf(pt.key, new Date()))}>{t(pt.labelKey)}</button>
                         ))}
                     </div>
                     <select className="obs-select" value={currentPeriod.key} onChange={(e) => onPeriodKeyChange(e.target.value)}>
@@ -407,15 +539,27 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                         <div className="obs-type-scroll">
                         <table className="obs-biz-table obs-type-table">
                             <thead><tr>
-                                <th>{t('ov.typeTable.type')}</th>
-                                <th className="num">{t('ov.typeTable.executions')}</th>
-                                <th className="num">{t('ov.typeTable.successRate')}</th>
-                                <th className="num">{t('ov.typeTable.automationRate')}</th>
-                                <th className="num">{t('ov.typeTable.e2e')}</th>
-                                <th className="num">{t('ov.typeTable.tokenCost')}</th>
+                                {TYPE_COLUMNS.map((column) => {
+                                    const label = t(column.labelKey);
+                                    const active = typeSort?.key === column.key;
+                                    const sortable = 'first' in column;
+                                    return sortable ? (
+                                        <th key={column.key} className={`sortable${column.key === 'name' ? '' : ' num'}${active ? ' active' : ''}`}
+                                            onClick={() => toggleTypeSort(column.key)}
+                                            title={active
+                                                ? t('ov.exec.sortedTitle', { column: label, dir: t(typeSort.dir === 'asc' ? 'ov.exec.sortAsc' : 'ov.exec.sortDesc') })
+                                                : t('ov.exec.sortTitle', { column: label })}>
+                                            {label}<span className="sort-hint">{active ? (typeSort.dir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                                        </th>
+                                    ) : (
+                                        <th key={column.key} className={column.key === 'index' ? 'obs-type-index' : ''}>{label}</th>
+                                    );
+                                })}
                             </tr></thead>
                             <tbody>
+                                {/* 首行是全部类型的汇总，不占行号 */}
                                 <tr className={`selectable ${typeFilter === 'all' ? 'selected' : ''}`} onClick={() => setTypeFilter('all')}>
+                                    <td />
                                     <td><div className="obs-cell-main">{t('common.allTypes')}</div></td>
                                     <td className="num"><div className="obs-cell-main">{fmtInt(cur.total)}</div><DeltaPill cur={cur.total} prev={prev.total} good="neutral" showPrev={false} /></td>
                                     <td className="num"><div className="obs-cell-main" style={{ color: cur.successRate === 100 ? '#16a34a' : (cur.total && cur.successRate < 100 ? '#dc2626' : '') }}>{cur.successRate.toFixed(1)}%</div><DeltaPill cur={cur.successRate} prev={prev.successRate} unit="pp" good="up" showPrev={false} /></td>
@@ -423,10 +567,11 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                     <td className="num"><div className="obs-cell-main">{fmtMs(cur.p95)}</div><DeltaPill cur={cur.p95} prev={prev.p95} unit="pct" good="down" showPrev={false} /></td>
                                     <td className="num"><div className="obs-cell-main">{fmtInt(cur.perWfToken)}</div><DeltaPill cur={cur.perWfToken} prev={prev.perWfToken} unit="pct" good="down" showPrev={false} /></td>
                                 </tr>
-                                {taskTypes.map((tt) => {
+                                {typeRows.map((tt, index) => {
                                     const p = tt.prev;
                                     return (
                                         <tr key={tt.key} className={`selectable ${typeFilter === tt.key ? 'selected' : ''}`} onClick={() => setTypeFilter(tt.key)}>
+                                            <td className="obs-type-index">{index + 1}</td>
                                             <td><div className="obs-cell-main">{tt.name}</div></td>
                                             <td className="num"><div className="obs-cell-main">{fmtInt(tt.total)}</div><DeltaPill cur={tt.total} prev={p.total} good="neutral" showPrev={false} /></td>
                                             <td className="num"><div className="obs-cell-main" style={{ color: tt.successRate === 100 ? '#16a34a' : (tt.total && tt.successRate < 100 ? '#dc2626' : '') }}>{tt.successRate.toFixed(1)}%</div><DeltaPill cur={tt.successRate} prev={p.successRate} unit="pp" good="up" showPrev={false} /></td>
@@ -439,7 +584,10 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                             </tbody>
                         </table>
                         </div>
-                        <div className="obs-panel-note">{t('ov.typeTable.hint')}</div>
+                        <div className="obs-panel-note obs-type-footer">
+                            <span>{t('ov.typeTable.total', { count: typeRows.length })}</span>
+                            <span>{t('ov.typeTable.hint')}</span>
+                        </div>
                     </div>
                     </div>
 
@@ -447,20 +595,24 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                         <div className="obs-panel-title"><h3>{t('ov.trend.title', { type: selectedTypeName })}</h3></div>
                         <div className="obs-chart-grid obs-chart-grid-2">
                             {[
-                                ['successRate', 'ov.trend.successRate', (v) => `${v.toFixed(1)}`, SLO],
-                                ['automationRate', 'ov.trend.automationRate', (v) => `${v.toFixed(1)}`, null],
-                                ['p95', 'ov.trend.e2eP95', (v) => `${Math.round(v)}`, null],
-                                ['total', 'ov.trend.executions', (v) => `${Math.round(v)}`, null],
-                            ].map(([metric, titleKey, fmtY, th]) => {
+                                // [指标, 标题, Y 轴刻度, 悬停数值, 阈值线, Y 轴上限]：两个比率固定为 0–100，E2E 时长的刻度按秒
+                                ['successRate', 'ov.trend.successRate', (v) => `${Math.round(v)}`, (v) => `${v.toFixed(1)}%`, SLO, 100],
+                                ['automationRate', 'ov.trend.automationRate', (v) => `${Math.round(v)}`, (v) => `${v.toFixed(1)}%`, null, 100],
+                                ['p95', 'ov.trend.e2eP95', fmtSeconds, fmtMs, null, null],
+                                ['total', 'ov.trend.executions', (v) => `${Math.round(v)}`, fmtInt, null, null],
+                            ].map(([metric, titleKey, fmtY, fmtTip, th, yMax]) => {
                                 const points = TREND_POINTS[periodType] || 12;
                                 const curTrend = buildTrend(trendTasks, periodType, currentPeriod, metric, points);
                                 const prevTrend = buildTrend(prevTrendTasks, periodType, currentPeriod, metric, points);
                                 const curVal = computeMetrics(trendTasks)[metric];
                                 const fmtVal = metric === 'p95' ? fmtMs(curVal) : metric === 'total' ? fmtInt(curVal) : `${curVal.toFixed(1)}%`;
+                                // 悬停提示里的 X 轴时间：周期被等分成 points 段，第 i 个点对应第 i 段的起点
+                                const span = currentPeriod.end - currentPeriod.start;
+                                const xLabel = (i) => bucketLabel(new Date(currentPeriod.start.getTime() + (i / points) * span), span / points / 3600000);
                                 return (
                                     <div className="obs-chart-cell" key={metric}>
                                         <div className="obs-chart-cell-title"><span>{t(titleKey)}</span><b>{fmtVal}</b></div>
-                                        <LineChart cur={curTrend} prev={prevTrend} fmtY={fmtY} threshold={th} />
+                                        <LineChart cur={curTrend} prev={prevTrend} fmtY={fmtY} fmtTip={fmtTip} threshold={th} yMax={yMax} xLabel={xLabel} />
                                         <div className="obs-xaxis">{xLabels.map((label, i) => <span key={i}>{label}</span>)}</div>
                                     </div>
                                 );
@@ -475,56 +627,75 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                 </div>
 
                 <div className="obs-panel">
-                    <div className="obs-panel-title">
-                        <h3>{t('ov.exec.title', { type: selectedTypeName })}</h3>
-                        <div className="obs-list-tools" style={{ margin: 0, gap: '8px' }}>
-                            <span className="obs-filter-label">{t('ov.exec.filterStatus')}</span>
-                            <div className="obs-filter">
-                                {[['all', 'common.all'], ['ok', 'common.status.success'], ['error', 'common.status.failed'], ['cancelled', 'common.status.cancelled']].map(([k, key]) => (
-                                    <button key={k} type="button" className={`obs-filter-btn ${statusFilter === k ? 'obs-filter-btn-active' : ''}`} onClick={() => setStatusFilter(k)}>{t(key)}</button>
-                                ))}
-                            </div>
-                            <span className="obs-filter-sep"></span>
-                            <span className="obs-filter-label">{t('ov.exec.filterAutomation')}</span>
-                            <div className="obs-filter">
-                                {[['all', 'common.all'], ['auto', 'common.auto.full'], ['manual', 'common.auto.manual']].map(([k, key]) => (
-                                    <button key={k} type="button" className={`obs-filter-btn ${autoFilter === k ? 'obs-filter-btn-active' : ''}`} onClick={() => setAutoFilter(k)}>{t(key)}</button>
-                                ))}
-                            </div>
+                        <div className="obs-panel-title">
+                            <h3>{t('ov.exec.title', { type: selectedTypeName })}</h3>
                             {hasCustomWidths && (
-                                <button type="button" className="obs-btn obs-col-reset" onClick={resetAll} title={t('ov.exec.resetColumnsTitle')}>{t('ov.exec.resetColumns')}</button>
+                                <div className="obs-list-tools" style={{ margin: 0, gap: '8px' }}>
+                                    <button type="button" className="obs-btn obs-col-reset" onClick={resetAll} title={t('ov.exec.resetColumnsTitle')}>{t('ov.exec.resetColumns')}</button>
+                                </div>
                             )}
                         </div>
-                    </div>
                     <div className="obs-task-scroll">
-                        <div className={`obs-task-list${hasCustomWidths ? ' obs-task-list-resized' : ''}`} style={{ gridTemplateColumns: gridTemplate }}>
+                        <div ref={listRef} className={`obs-task-list${hasCustomWidths ? ' obs-task-list-resized' : ''}`} style={{ gridTemplateColumns: gridTemplate }}>
                             <div className="obs-task-row obs-task-head">
                                 {COLUMNS.map((column) => {
                                     const label = t(column.labelKey);
-                                    const sortable = column.key !== 'actions';
+                                    const sortable = column.key !== 'actions' && column.key !== 'index';
                                     const active = sortable && sort?.key === column.key;
                                     return (
                                         <span key={column.key} className="obs-task-head-cell" title={t('ov.col.resizeHint')} onDoubleClick={() => resetColumn(column.key)}>
-                                            {sortable ? (
-                                                <span
-                                                    className={`obs-task-head-label obs-task-sortable${active ? ' active' : ''}`}
-                                                    role="button"
-                                                    tabIndex={0}
-                                                    title={active
-                                                        ? t('ov.exec.sortedTitle', { column: label, dir: t(sort.dir === 'asc' ? 'ov.exec.sortAsc' : 'ov.exec.sortDesc') })
-                                                        : t('ov.exec.sortTitle', { column: label })}
-                                                    onClick={() => toggleSort(column.key)}
-                                                    onDoubleClick={(event) => event.stopPropagation()}
-                                                    onKeyDown={(event) => {
-                                                        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleSort(column.key); }
-                                                    }}
-                                                >
-                                                    {label}
-                                                    <span className="sort-hint">{active ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}</span>
-                                                </span>
-                                            ) : (
-                                                <span className="obs-task-head-label">{label}</span>
-                                            )}
+                                            <span className="obs-head-line">
+                                                {sortable ? (
+                                                    <span
+                                                        className={`obs-task-head-label obs-task-sortable${active ? ' active' : ''}`}
+                                                        role="button"
+                                                        tabIndex={0}
+                                                        title={active
+                                                            ? t('ov.exec.sortedTitle', { column: label, dir: t(sort.dir === 'asc' ? 'ov.exec.sortAsc' : 'ov.exec.sortDesc') })
+                                                            : t('ov.exec.sortTitle', { column: label })}
+                                                        onClick={() => toggleSort(column.key)}
+                                                        onDoubleClick={(event) => event.stopPropagation()}
+                                                        onKeyDown={(event) => {
+                                                            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleSort(column.key); }
+                                                        }}
+                                                    >
+                                                        {label}
+                                                        <span className="sort-hint">{active ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                                                    </span>
+                                                ) : (
+                                                    <span className="obs-task-head-label">{label}</span>
+                                                )}
+                                                {/* 表头的筛选入口：名称列是放大镜，类型、状态、自动化列是漏斗；点击后在下方弹出搜索框或选项 */}
+                                                {headFilters[column.key] && (
+                                                    <span className="obs-head-filter-wrap">
+                                                        <button type="button" className={`obs-icon-btn${headFilters[column.key].value !== headFilters[column.key].empty ? ' active' : ''}`}
+                                                            title={headFilters[column.key].title} aria-label={headFilters[column.key].title} aria-expanded={openFilter === column.key}
+                                                            onClick={(event) => { event.stopPropagation(); setOpenFilter(openFilter === column.key ? null : column.key); }}
+                                                            onDoubleClick={(event) => event.stopPropagation()}>
+                                                            {headFilters[column.key].icon === 'search' ? <IconSearch /> : <IconFilter />}
+                                                        </button>
+                                                        {openFilter === column.key && headFilters[column.key].options && (
+                            <div className={`obs-head-popover obs-head-menu${headFilters[column.key].nowrap ? ' obs-head-menu-nowrap' : ''}`} role="listbox"
+                                                                style={headFilters[column.key].nowrap ? { maxHeight: typeMenuMaxHeight } : undefined}>
+                                                                {headFilters[column.key].options.map(([value, text]) => (
+                                                                    <button type="button" key={value} role="option" aria-selected={headFilters[column.key].value === value}
+                                                                        className={`obs-head-option${headFilters[column.key].value === value ? ' active' : ''}`}
+                                                                        onClick={(event) => { event.stopPropagation(); headFilters[column.key].onChange(value); setOpenFilter(null); }}>
+                                                                        {text}
+                                                                    </button>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                        {openFilter === column.key && !headFilters[column.key].options && (
+                                                            <div className="obs-head-popover">
+                                                                <input className="obs-head-filter" type="search" autoFocus value={nameQuery} placeholder={t('ov.exec.searchWorkflow')} title={t('ov.exec.searchWorkflow')}
+                                                                    onChange={(e) => setNameQuery(e.target.value)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+                                                                    onKeyDown={(e) => { if (e.key === 'Escape') setOpenFilter(null); }} />
+                                                            </div>
+                                                        )}
+                                                    </span>
+                                                )}
+                                            </span>
                                             {sortable && (
                                                 <span className="obs-col-resizer" role="separator" aria-orientation="vertical" aria-label={t('ov.col.resizeAria', { column: label })}
                                                     onPointerDown={(event) => onHandlePointerDown(event, column.key)} onPointerMove={onHandlePointerMove} onPointerUp={onHandlePointerUp} onPointerCancel={onHandlePointerUp}
@@ -535,7 +706,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                     );
                                 })}
                             </div>
-                            {rows.map((row) => {
+                            {rows.map((row, index) => {
                                 // 自动化取列表接口的 automated；接口没有返回时按全自动显示
                                 // 行以执行 ID 标识（列表接口的 runId 为必填项）：同一工作流的多次执行工作流 ID 相同，不能用它标识行
                                 const steps = rowSteps(row);
@@ -545,6 +716,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                 return (
                                     <div key={row.runId} className={`obs-task-row ${row.status === 'error' ? 'obs-task-row-err' : ''}`} onClick={() => onOpen(row)} role="button" tabIndex={0}
                                         onKeyDown={(e) => { if (e.key === 'Enter') onOpen(row); }}>
+                                        <span className="obs-task-index">{index + 1}</span>
                                         <div className="obs-task-title">
                                             <span className="obs-task-name">{workflowTitle(row)}</span>
                                             <span className="obs-task-run" title={row.traceId ? `traceId: ${row.traceId}` : undefined}>{row.traceId || '—'}</span>
