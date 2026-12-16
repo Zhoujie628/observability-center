@@ -341,12 +341,12 @@ export const en = {
     'rs.loading': 'Loading traces, logs and metrics for this run…',
     'rs.loadFailed': 'Failed to load the observability data of this run',
     'rs.topo.title': 'Collaboration topology',
-    'rs.topo.note': 'Aggregated from trace spans',
+    'rs.topo.note': 'Nodes are the agents of this run · Edges are A2A calls',
     'rs.topo.collapseTitle': 'Collapse the collaboration topology into the narrow left bar',
     'rs.topo.collapse': 'Collapse ‹',
     'rs.topo.expandTitle': 'Expand the collaboration topology',
     'rs.topo.aria': 'Collaboration topology',
-    'rs.topo.edgeTitle': '{from} → {to}\nRemote calls ×{count} ({errors} errors) · Average {avg}\nSpans involved {spans}',
+    'rs.topo.edgeTitle': '{from} → {to}\nA2A calls ×{count} ({errors} errors) · Average {avg}',
     'rs.topo.edgeExts': '\nProtocol extensions: {exts}',
     'rs.topo.nodeSpans': 'Spans {count} · Errors {errors}',
     'rs.topo.nodeSteps': 'Steps handled: {steps}',
@@ -410,7 +410,6 @@ export const en = {
     'rs.log.attrsButtonTitle': 'View the attributes of this log on the right',
     'rs.log.attrsButton': 'Attributes',
     'rs.log.indexNote': 'Index a2at-logs-v2 · Data Prepper → OpenSearch',
-    'rs.log.service': ' ({agent})',
 
     'rs.m.typeTitle': 'Metric type (how the data is aggregated), not the chart form',
     'rs.m.taskCount': 'Task count · task.count',
@@ -491,7 +490,7 @@ export const en = {
 
     'rs.fmc.loading': 'Querying with the time window of this run…',
     'rs.fmc.expired': 'This metric has expired (Prometheus retains one year). Traces and logs are still available.',
-    'rs.fmc.empty': 'This run has no observations of this metric.',
+    'rs.fmc.empty': 'This metric was not generated in this run.',
     'rs.fmc.error': 'Metric query failed: {message}',
 
     'rs.mv.tabFilter': 'Dimension filter',

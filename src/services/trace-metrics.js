@@ -157,6 +157,17 @@ export function callerAgentOf(span, byId, parentOf) {
     return owner;
 }
 
+/**
+ * Span 在页面上归属的 Agent（Trace 树行 chip / 属性查看器标题 / 「协作智能体」计数用）：
+ * - 协议 CLIENT Span：gen_ai.agent.name 是被调用的远端 Agent，取发起方（callerAgentOf），与业务观测页同口径
+ * - 其余 Span：自己的 gen_ai.agent.name，没有时（步骤 Span）取 owner_agent
+ * - 都没有（workflow 根、SendStreamingMessage-end 等）返回 ''，调用方显示「—」
+ */
+export function spanAgentOf(span, byId, parentOf) {
+    if (span.kind === 'CLIENT' && isA2aProtocolSpan(span)) return callerAgentOf(span, byId, parentOf);
+    return spanAgentName(span) || tagsOf(span)[ATTR.stepOwner] || '';
+}
+
 const warned = new Set();
 /** 同一条数据问题只提示一次，避免在渲染过程中反复输出。 */
 function warnOnce(message) {
