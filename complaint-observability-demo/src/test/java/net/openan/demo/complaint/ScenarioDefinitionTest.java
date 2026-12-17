@@ -35,14 +35,27 @@ class ScenarioDefinitionTest {
 
     @Test
     void diagnosisAndRestorationUseTheOriginalPsopStepsInSeparatePhases() throws Exception {
-        Workflow diagnosis = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.DIAGNOSIS);
-        Workflow restoration = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.RESTORATION);
+        Workflow diagnosis = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.DIAGNOSIS, "West-GD NETSpirit");
+        Workflow restoration = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.RESTORATION, "West-GD NETSpirit");
         assertEquals(List.of("数据关联", "检索网络智能体", "双侧根因定位", "根因总结"),
                 diagnosis.getSteps().stream().map(step -> step.getName()).toList());
         assertEquals("授权校验", restoration.getSteps().get(0).getName());
         assertEquals(8, restoration.getSteps().size());
         assertTrue(restoration.getSteps().stream().anyMatch(step -> step.getName().equals("抢通方案上报")));
         assertTrue(restoration.getSteps().stream().anyMatch(step -> step.getName().equals("抢通结果上报")));
+    }
+
+    @Test
+    void selectedOmcPlaceholderResolvesToTheSelectedAgentForFullAndRestorationWorkflows() throws Exception {
+        for (var phase : new LayeredTransportWorkflow.Phase[] {null, LayeredTransportWorkflow.Phase.RESTORATION}) {
+            Workflow workflow = LayeredTransportWorkflow.loadPhase(phase, "East-GD NETSpirit");
+            for (String stepName : List.of("授权校验", "动网操作授权", "抢通执行")) {
+                var step = workflow.getSteps().stream().filter(s -> s.getName().equals(stepName)).findFirst().orElseThrow();
+                assertEquals("East-GD NETSpirit", step.getSubtasks().get(0).getAgent());
+            }
+            assertTrue(workflow.getSteps().stream().flatMap(s -> s.getSubtasks().stream())
+                    .noneMatch(task -> "Selected OMC Agent".equals(task.getAgent())));
+        }
     }
 
     @Test

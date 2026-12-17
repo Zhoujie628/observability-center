@@ -107,11 +107,9 @@ public final class RoleMain {
                 AgentCard east = card(RoleSpec.EAST, "demo.east.url");
                 AgentCard transport = HttpMockAgentServer.agentCard(spec.agentName(), publicUrl);
                 AgentCard waimo = card(RoleSpec.WAIMO, "demo.waimo.url");
-                AgentCard selectedOmc = HttpMockAgentServer.agentCard(
-                        "Selected OMC Agent", west.supportedInterfaces().get(0).url());
                 ownedClient = DefaultWorkflowEngineClient.owning(
                         new A2ATransport(
-                                List.of(transport, west, east, selectedOmc, waimo),
+                                List.of(transport, west, east, waimo),
                                 new SocketA2AJavaClientRuntime(
                                         config.getSendTimeoutSeconds(), observe, null, traceParents, null, spec.agentName()),
                                 config),
@@ -125,7 +123,7 @@ public final class RoleMain {
                                 taskT,
                                 client,
                                 traceParents,
-                                new LayeredTransportWorkflow(caseName, observe, taskT, client)),
+                                new LayeredTransportWorkflow(caseName, observe, taskT, client, west.name())),
                         port,
                         publicUrl,
                         shutdown::countDown);
