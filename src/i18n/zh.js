@@ -138,6 +138,15 @@ export const zh = {
     'ov.exec.note': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号，点击「{button}」进入业务指标页面。',
     'ov.exec.noteRaw': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号。',
     'ov.exec.searchWorkflow': '搜索工作流名称',
+    'ov.exec.pageTotal': '共 {total} 条',
+    'ov.exec.pageSize': '每页',
+    'ov.exec.pageSizeUnit': '条',
+    'ov.exec.prevPage': '上一页',
+    'ov.exec.nextPage': '下一页',
+    'ov.exec.pageInfo': '第 {page} / {pages} 页',
+    'ov.exec.jumpTo': '跳至',
+    'ov.exec.pageUnit': '/ {pages} 页',
+    'ov.exec.jump': '跳转',
 
     /* ── 业务观测页面 ── */
     'bv.back': '‹ 返回列表',
