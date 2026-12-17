@@ -1658,7 +1658,8 @@ html.dark .obs-prom-input optgroup {
 
 html.dark .obs-chart-tip { background: #222223; color: #e5e7eb; }
 
-.obs-chart-tip-time { font-weight: 700; }
+/* 提示里每期名称后面的时间：本期是 X 轴上的时间，上期是整体往前移一个周期后的时间 */
+.obs-chart-tip-time { font-style: normal; font-weight: 400; opacity: 0.6; margin-left: 6px; }
 
 .obs-chart-tip-row { display: flex; justify-content: space-between; gap: 14px; }
 
