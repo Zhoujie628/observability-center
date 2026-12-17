@@ -27,6 +27,8 @@ const COLUMN_STORAGE_KEY = 'openan.observation-center.task-list.columnPercents';
 const COLUMN_GAP = '8px';
 /** 执行列表操作列里的「业务观测」入口暂时隐藏；恢复入口时改为 true。 */
 const BUSINESS_ENTRY_SHOWN = false;
+/** 执行列表每页可以显示的条数；第二项是默认值。 */
+const PAGE_SIZES = [10, 20, 50, 100];
 
 /** 除最后一列外，每列的宽度里都留出一个列间距，所以各列百分比加上列间距正好占满表格宽度。 */
 function buildGridTemplate(widths) {
@@ -364,6 +366,10 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
     const [sort, setSort] = useState(null);
     // 按工作流类型表格的排序：null 表示按执行次数从多到少
     const [typeSort, setTypeSort] = useState(null);
+    // 执行列表在前端分页：每页条数和当前页码（从 1 开始）
+    const [pageSize, setPageSize] = useState(PAGE_SIZES[1]);
+    const [pageNumber, setPageNumber] = useState(1);
+    const [jump, setJump] = useState('');
     const { widths, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp, resetColumn, resetAll } =
         useResizableColumns(COLUMN_STORAGE_KEY, COLUMN_PERCENTS);
     const gridTemplate = useMemo(() => buildGridTemplate(widths), [widths]);
@@ -447,6 +453,18 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
         return true;
     });
     const rows = sort ? [...filtered].sort((a, b) => compareRows(a, b, sort.key, sort.dir)) : filtered;
+
+    // 当前页的数据：页码超出范围时停在最后一页（例如筛选后行数变少）
+    const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+    const currentPage = Math.min(pageNumber, pageCount);
+    const pageRows = rows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    const goToPage = (page) => {
+        const target = Math.max(1, Math.min(pageCount, page));
+        setPageNumber(target);
+        setJump('');
+    };
+    // 周期、筛选、排序或每页条数变化后回到第一页，避免停留在已经不存在的页上
+    useEffect(() => { setPageNumber(1); }, [periodType, currentPeriod.key, needle, statusFilter, typeFilter, autoFilter, sort, pageSize]);
     const toggleSort = (key) => setSort((s) => (s && s.key === key
         ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
         : { key, dir: FIRST_SORT_DIR[key] || 'asc' }));
@@ -708,9 +726,10 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                     );
                                 })}
                             </div>
-                            {rows.map((row, index) => {
+                            {pageRows.map((row, index) => {
                                 // 自动化取列表接口的 automated；接口没有返回时按全自动显示
                                 // 行以执行 ID 标识（列表接口的 runId 为必填项）：同一工作流的多次执行工作流 ID 相同，不能用它标识行
+                                // 序号在所有页里连续
                                 const steps = rowSteps(row);
                                 const tTokens = rowTokens(row);
                                 const autoCls = row.automated === false ? 'obs-pill-warn' : 'obs-pill-ok';
@@ -718,7 +737,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                 return (
                                     <div key={row.runId} className={`obs-task-row ${row.status === 'error' ? 'obs-task-row-err' : ''}`} onClick={() => onOpen(row)} role="button" tabIndex={0}
                                         onKeyDown={(e) => { if (e.key === 'Enter') onOpen(row); }}>
-                                        <span className="obs-task-index">{index + 1}</span>
+                                        <span className="obs-task-index">{(currentPage - 1) * pageSize + index + 1}</span>
                                         <div className="obs-task-title">
                                             <span className="obs-task-name">{workflowTitle(row)}</span>
                                             <span className="obs-task-run" title={row.traceId ? `traceId: ${row.traceId}` : undefined}>{row.traceId || '—'}</span>
@@ -742,9 +761,32 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                             {filtered.length === 0 && <div className="obs-list-empty"><p>{t('ov.exec.noMatch')}</p></div>}
                         </div>
                     </div>
+                    {rows.length > 0 && (
+                        // 分页栏：总条数、每页条数、上一页 / 页码 / 下一页、跳转到指定页
+                        <div className="obs-pager">
+                            <span className="obs-list-hint">{t('ov.exec.pageTotal', { total: rows.length })}</span>
+                            <label className="obs-pager-size">
+                                {t('ov.exec.pageSize')}
+                                <select className="obs-select" value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))}>
+                                    {PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
+                                </select>
+                                {t('ov.exec.pageSizeUnit')}
+                            </label>
+                            <button type="button" className="obs-btn" disabled={currentPage <= 1} onClick={() => goToPage(currentPage - 1)}>{t('ov.exec.prevPage')}</button>
+                            <span className="obs-pager-info">{t('ov.exec.pageInfo', { page: currentPage, pages: pageCount })}</span>
+                            <button type="button" className="obs-btn" disabled={currentPage >= pageCount} onClick={() => goToPage(currentPage + 1)}>{t('ov.exec.nextPage')}</button>
+                            <label className="obs-pager-jump">
+                                {t('ov.exec.jumpTo')}
+                                <input className="obs-pager-input" type="text" inputMode="numeric" value={jump} aria-label={t('ov.exec.jumpTo')}
+                                    onChange={(e) => setJump(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') goToPage(parseInt(jump, 10)); }} />
+                                {t('ov.exec.pageUnit', { pages: pageCount })}
+                                <button type="button" className="obs-btn" onClick={() => goToPage(parseInt(jump, 10))} disabled={!Number.isInteger(parseInt(jump, 10))}>{t('ov.exec.jump')}</button>
+                            </label>
+                        </div>
+                    )}
                     <div className="obs-panel-note">{BUSINESS_ENTRY_SHOWN
-                        ? t('ov.exec.note', { shown: filtered.length, total, button: t('ov.exec.business') })
-                        : t('ov.exec.noteRaw', { shown: filtered.length, total })}</div>
+                        ? t('ov.exec.note', { shown: pageRows.length, total, button: t('ov.exec.business') })
+                        : t('ov.exec.noteRaw', { shown: pageRows.length, total })}</div>
                 </div>
                 </>
             )}

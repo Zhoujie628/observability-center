@@ -727,6 +727,38 @@ body.obs-col-resizing * { cursor: col-resize !important; user-select: none !impo
 
 .obs-col-reset { flex: 0 0 auto; padding: 2px 9px; font-size: 12px; }
 
+/* 执行列表的分页栏：在表格下方靠右，依次是总条数、每页条数、上一页 / 页码 / 下一页、跳转到指定页 */
+.obs-pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-top: 10px;
+    font-size: 12px;
+}
+
+.obs-pager-size, .obs-pager-jump { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.obs-pager-info { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.obs-pager-input {
+    width: 54px;
+    padding: 3px 6px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    border: 1px solid rgba(127, 127, 127, 0.3);
+    background: rgba(127, 127, 127, 0.06);
+    color: inherit;
+    font-size: 12px;
+    text-align: center;
+}
+
+.obs-pager-input:focus { outline: none; border-color: #2563eb; }
+html.dark .obs-pager-input { background: #18181b; color: #e5e7eb; }
+.obs-pager .obs-select { padding: 3px 8px; }
+.obs-pager .obs-btn { padding: 3px 9px; font-size: 12px; }
+.obs-pager .obs-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
 html.dark .obs-col-resizer::after { background: rgba(127, 127, 127, 0.45); }
 html.dark .obs-col-resizer:hover,
 html.dark .obs-col-resizer:active { background: rgba(59, 130, 246, 0.22); }

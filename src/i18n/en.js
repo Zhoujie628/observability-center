@@ -138,6 +138,15 @@ export const en = {
     'ov.exec.note': 'Showing {shown} of {total} executions. Click a row for raw signals, or "{button}" for business metrics.',
     'ov.exec.noteRaw': 'Showing {shown} of {total} executions. Click a row for raw signals.',
     'ov.exec.searchWorkflow': 'Search workflows',
+    'ov.exec.pageTotal': '{total} rows',
+    'ov.exec.pageSize': 'Per page',
+    'ov.exec.pageSizeUnit': 'rows',
+    'ov.exec.prevPage': 'Previous',
+    'ov.exec.nextPage': 'Next',
+    'ov.exec.pageInfo': 'Page {page} of {pages}',
+    'ov.exec.jumpTo': 'Go to',
+    'ov.exec.pageUnit': 'of {pages}',
+    'ov.exec.jump': 'Go',
 
     /* ── Business metrics page ── */
     'bv.back': '‹ Back to list',
