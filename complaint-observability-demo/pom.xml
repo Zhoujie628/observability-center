@@ -86,11 +86,6 @@
             <version>${observability.integration.version}</version>
         </dependency>
         <dependency>
-            <groupId>net.openan</groupId>
-            <artifactId>observability-sdk-a2at-llm</artifactId>
-            <version>${observability.integration.version}</version>
-        </dependency>
-        <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
             <version>${jackson.version}</version>

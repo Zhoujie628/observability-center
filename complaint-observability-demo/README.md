@@ -18,7 +18,7 @@
 以下命令均从本目录 `complaint-observability-demo` 执行。
 
 1. 安装 JDK 21、Maven、Git；Linux 脚本还需要 Bash、Python 3 和 curl。Windows 脚本使用 PowerShell 7（`pwsh`）。
-2. 准备已包含 `observability-sdk-a2a-java`、`observability-sdk-a2at-llm` 及官方 A2A 1.5.1 Span 适配的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。`sdk-lock.json` 固定的引擎提交按秒记录 workflow 和 step 时长；使用自备源码或已安装的 Maven 依赖时，也需要包含这一修复。旧版本可能将毫秒值标记为秒，导致指标比 Trace 大约 1000 倍。
+2. 准备已包含 `observability-sdk-a2a-java` 和官方 A2A 1.5.1 Span 适配的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。`sdk-lock.json` 固定的引擎提交按秒记录 workflow 和 step 时长；使用自备源码或已安装的 Maven 依赖时，也需要包含这一修复。旧版本可能将毫秒值标记为秒，导致指标比 Trace 大约 1000 倍。
 3. 要在 Portal 查看 Trace、Log、Metric，需要启动 Collector、存储和查询服务。启用遥测时，四进程脚本默认设置 `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram` 以匹配查询服务的 Native Histogram 指标查询；只检查业务执行时可不启动存储，但不会向 Collector 导出数据。
 4. 四进程默认使用本机 `9101`–`9104` 端口，请确保端口空闲。每次使用新的 `RunId`：脚本根据报告文件是否存在判断运行完成，重复使用旧 ID 可能读到旧报告。
 
@@ -36,7 +36,7 @@
   -SkipAuxiliarySources
 ```
 
-脚本会构建并安装指定的 SDK、两个采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。
+脚本会构建并安装指定的 SDK、A2A 采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。
 
 下方 Windows 示例假设以上版本已安装；如果使用其他版本，请替换三个版本参数。`bootstrap.ps1` 在不指定源码时会按 `sdk-lock.json` 克隆和检出依赖，现有 `.vendor` 仓库有未提交修改时会停止。
 
@@ -48,7 +48,6 @@ Linux 运行脚本使用 Maven 本地仓库中已安装的依赖，不会执行 
 # 在 observability-sdk-java 根目录执行
 mvn -B -ntp install -Drevision=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
 mvn -B -ntp -f observability-sdk-a2a-java/pom.xml install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.version=0.1.0-demo-SNAPSHOT -DskipTests
-mvn -B -ntp -f observability-sdk-a2at-llm/pom.xml install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.version=0.1.0-demo-SNAPSHOT -DskipTests
 
 # 在 workflow-engine-sdk-java 根目录执行
 mvn -B -ntp -pl workflow-engine -am install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.sdk.version=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
