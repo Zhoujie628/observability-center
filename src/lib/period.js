@@ -68,14 +68,12 @@ export function periodBounds(type, key) {
 }
 
 /** 期内趋势图每个点对应的时间段起点，按日历对齐，某一天的运行只会落在这一天所在的点上：
- *  日维度每小时一个点，周、月维度每天一个点，季度维度每 7 天一个点（末尾不足 4 天的零头并入最后一个点），年维度每月一个点。 */
+ *  日维度每小时一个点，周、月、季度维度每天一个点，年维度每月一个点。 */
 export function trendBucketStarts(type, period) {
     const { start, end } = period;
     const starts = [];
     if (type === 'day') {
         for (let hour = 0; hour < 24; hour++) starts.push(new Date(start.getFullYear(), start.getMonth(), start.getDate(), hour));
-    } else if (type === 'quarter') {
-        for (let d = new Date(start); end.getTime() - d.getTime() > 3 * 86400000; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)) starts.push(d);
     } else if (type === 'year') {
         for (let d = new Date(start.getFullYear(), start.getMonth(), 1); d < end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) starts.push(d);
     } else {
@@ -91,7 +89,7 @@ export function trendBucketIndex(starts, time) {
     return index;
 }
 
-/** 趋势图悬停提示里的时间文字：不足一天的时间段显示到分钟，一天显示日期，更长的时间段显示起止日期，按月的显示年月。 */
+/** 趋势图悬停提示里的时间文字：不足一天的时间段显示到分钟，一天显示日期，按月的显示年月，其余显示起止日期。 */
 export function trendBucketLabel(from, to) {
     const day = (d) => `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     const last = new Date(to.getTime() - 1);

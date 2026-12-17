@@ -23,19 +23,22 @@ await check('month: one point per calendar day, so a run on the 17th lands on th
     assert.equal(p.trendBucketLabel(starts[index], starts[index + 1]), '12-17');
 });
 
-await check('quarter: points of seven days from the start of the quarter; the label shows the whole range', () => {
+await check('quarter: one point per calendar day, as in the month view', () => {
     const period = { start: local(2026, 10, 1), end: local(2027, 1, 1) };
     const starts = p.trendBucketStarts('quarter', period);
-    assert.equal(starts.length, 13);
-    assert.deepEqual(starts.map(md), ['10-01', '10-08', '10-15', '10-22', '10-29', '11-05', '11-12', '11-19', '11-26', '12-03', '12-10', '12-17', '12-24']);
+    assert.equal(starts.length, 92);
+    assert.deepEqual([md(starts[0]), md(starts[30]), md(starts[61]), md(starts[91])], ['10-01', '10-31', '12-01', '12-31']);
     const index = p.trendBucketIndex(starts, local(2026, 12, 17, 2).getTime());
-    assert.equal(md(starts[index]), '12-17', 'a run on the 17th is shown on the point that starts on the 17th');
-    assert.equal(p.trendBucketLabel(starts[index], starts[index + 1]), '12-17 ~ 12-23');
-    assert.equal(p.trendBucketLabel(starts[12], period.end), '12-24 ~ 12-31');
+    assert.equal(md(starts[index]), '12-17', 'a run on the 17th is shown on the point of the 17th');
+    assert.equal(p.trendBucketLabel(starts[index], starts[index + 1]), '12-17');
+    assert.equal(p.trendBucketLabel(starts[91], period.end), '12-31');
 });
 
-await check('day: one point per hour, labelled to the minute; week: one point per day; year: one point per month', () => {
-    const day = p.trendBucketStarts('day', { start: local(2026, 12, 16), end: local(2026, 12, 17) });
+await check('a label shows a range only when a point covers several days', () => {
+    assert.equal(p.trendBucketLabel(local(2026, 12, 17), local(2026, 12, 24)), '12-17 ~ 12-23');
+});
+
+await check('day: one point per hour, labelled to the minute; week: one point per day; year: one point per month', () => {    const day = p.trendBucketStarts('day', { start: local(2026, 12, 16), end: local(2026, 12, 17) });
     assert.equal(day.length, 24);
     assert.equal(p.trendBucketLabel(day[14], day[15]), '12-16 14:00');
     assert.equal(p.trendBucketLabel(day[23], local(2026, 12, 17)), '12-16 23:00');
