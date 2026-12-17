@@ -1,9 +1,9 @@
 {
   "workflow-engine-sdk-java": {
     "repository": "https://github.com/project-openan/workflow-engine-sdk-java.git",
-    "commit": "40844d090c0c837cc42b5d3296997d4ac52b4fd0",
+    "commit": "0155f620087c9ca02f49515ce99272529aeee636",
     "mavenCoordinate": "net.openan.workflow.sdk:workflow-engine:0.1.0-SNAPSHOT",
-    "note": "Includes automation callbacks and current observability signal names."
+    "note": "Includes automation callbacks and records workflow and step durations in seconds."
   },
   "a2a-t-sdk-java": {
     "repository": "https://github.com/project-openan/a2a-t-sdk-java.git",

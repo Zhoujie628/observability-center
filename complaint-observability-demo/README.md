@@ -18,7 +18,7 @@
 以下命令均从本目录 `complaint-observability-demo` 执行。
 
 1. 安装 JDK 21、Maven、Git；Linux 脚本还需要 Bash、Python 3 和 curl。Windows 脚本使用 PowerShell 7（`pwsh`）。
-2. 准备已包含 `observability-sdk-a2a-java`、`observability-sdk-a2at-llm` 及官方 A2A 1.5.1 Span 适配的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。`sdk-lock.json` 已更新指向支持官方 A2A 1.5.1 集成的 SDK 提交；如需使用本地源码，请显式传参或使用已安装的兼容 Maven 依赖。
+2. 准备已包含 `observability-sdk-a2a-java`、`observability-sdk-a2at-llm` 及官方 A2A 1.5.1 Span 适配的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。`sdk-lock.json` 固定的引擎提交按秒记录 workflow 和 step 时长；使用自备源码或已安装的 Maven 依赖时，也需要包含这一修复。旧版本可能将毫秒值标记为秒，导致指标比 Trace 大约 1000 倍。
 3. 要在 Portal 查看 Trace、Log、Metric，需要启动 Collector、存储和查询服务。启用遥测时，四进程脚本默认设置 `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram` 以匹配查询服务的 Native Histogram 指标查询；只检查业务执行时可不启动存储，但不会向 Collector 导出数据。
 4. 四进程默认使用本机 `9101`–`9104` 端口，请确保端口空闲。每次使用新的 `RunId`：脚本根据报告文件是否存在判断运行完成，重复使用旧 ID 可能读到旧报告。
 
