@@ -24,15 +24,15 @@
 
 ### Windows：安装 SDK 依赖
 
-如果本机尚未安装兼容依赖，可指定源码目录，使用独立 Maven 版本，避免覆盖已有 snapshot：
+如果本机尚未安装兼容依赖，可指定源码目录，使用独立的 1.0.0 版本，避免影响其他版本：
 
 ```powershell
 .\scripts\bootstrap.ps1 `
   -ObservabilitySource 'C:\path\to\observability-sdk-java' `
   -WorkflowSource 'C:\path\to\workflow-engine-sdk-java' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT' `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0' `
+  -WorkflowEngineVersion '1.0.0' `
   -SkipAuxiliarySources
 ```
 
@@ -46,19 +46,18 @@ Linux 运行脚本使用 Maven 本地仓库中已安装的依赖，不会执行 
 
 ```bash
 # 在 observability-sdk-java 根目录执行
-mvn -B -ntp install -Drevision=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
-mvn -B -ntp -f observability-sdk-a2a-java/pom.xml install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.version=0.1.0-demo-SNAPSHOT -DskipTests
+mvn -B -ntp install -Drevision=1.0.0 -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
 
 # 在 workflow-engine-sdk-java 根目录执行
-mvn -B -ntp -pl workflow-engine -am install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.sdk.version=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
+mvn -B -ntp -pl workflow-engine -am install -Drevision=1.0.0 -Dobservability.sdk.version=1.0.0 -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
 ```
 
 运行 Demo 前回到 `complaint-observability-demo`，并指定安装时使用的版本：
 
 ```bash
-export WORKFLOW_ENGINE_VERSION=0.1.0-demo-SNAPSHOT
-export OBSERVABILITY_VERSION=0.1.0-demo-SNAPSHOT
-export OBSERVABILITY_INTEGRATION_VERSION=0.1.0-demo-SNAPSHOT
+export WORKFLOW_ENGINE_VERSION=1.0.0
+export OBSERVABILITY_VERSION=1.0.0
+export OBSERVABILITY_INTEGRATION_VERSION=1.0.0
 ```
 
 ### 启动本地存储（按需）
@@ -99,12 +98,12 @@ export OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponentia
 ```powershell
 python -m pip install -r .\scripts\requirements-simulated.txt
 .\scripts\demo.ps1 run -Scenario complaint -Simulated -RunId "sim-complaint-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 # 全部 20 个场景按顺序生成
 .\scripts\demo.ps1 run -Scenario all -Simulated -RunId "sim-batch-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 ```bash
@@ -141,9 +140,9 @@ Windows 示例运行个人业务投诉场景 `ig1504a`，启用遥测并写入�
 
 ```powershell
 .\scripts\demo.ps1 run -Scenario ig1504a -RunId 'demo-ig1504a-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 Linux 示例使用上面设置的版本变量：
@@ -158,9 +157,9 @@ bash scripts/linux/demo.sh run --scenario ig1504a --run-id demo-ig1504a-001 --te
 
 ```powershell
 .\scripts\demo.ps1 run -Scenario all -RunId 'demo-batch-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 ```bash
@@ -177,13 +176,13 @@ bash scripts/linux/demo.sh run --scenario all --run-id demo-batch-001 --telemetr
 
 ```powershell
 .\scripts\demo.ps1 run -Scenario complaint -Case authorization-denied -RunId 'demo-denied-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 .\scripts\demo.ps1 run -Scenario complaint -Case diagnosis-failed -RunId 'demo-diagnosis-failed-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 ```bash
