@@ -21,9 +21,9 @@
 param(
     [string]$ObservabilitySource = '',
     [string]$WorkflowSource = '',
-    [string]$ObservabilityVersion = '0.1.0-SNAPSHOT',
-    [string]$ObservabilityIntegrationVersion = '0.1.0-SNAPSHOT',
-    [string]$WorkflowEngineVersion = '0.1.0-SNAPSHOT',
+    [string]$ObservabilityVersion = '1.0.0',
+    [string]$ObservabilityIntegrationVersion = '1.0.0',
+    [string]$WorkflowEngineVersion = '1.0.0',
     [switch]$SkipAuxiliarySources
 )
 
@@ -106,11 +106,6 @@ if (-not $SkipAuxiliarySources) {
 Set-Location $observabilityRoot
 & mvn -B -ntp install "-Drevision=$ObservabilityVersion" '-DskipTests' '-Dcheckstyle.skip=true' '-Dmaven.javadoc.skip=true' '-Dmaven.source.skip=true'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-foreach ($module in @('observability-sdk-a2a-java')) {
-    & mvn -B -ntp -f (Join-Path $observabilityRoot "$module/pom.xml") install "-Drevision=$ObservabilityIntegrationVersion" "-Dobservability.version=$ObservabilityVersion" '-DskipTests'
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
 Set-Location $workflowRoot
 & mvn -B -ntp -pl workflow-engine -am install "-Drevision=$WorkflowEngineVersion" "-Dobservability.sdk.version=$ObservabilityVersion" '-DskipTests' '-Dcheckstyle.skip=true' '-Dmaven.javadoc.skip=true' '-Dmaven.source.skip=true'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

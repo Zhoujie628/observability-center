@@ -1,8 +1,8 @@
 {
   "workflow-engine-sdk-java": {
     "repository": "https://github.com/project-openan/workflow-engine-sdk-java.git",
-    "commit": "0155f620087c9ca02f49515ce99272529aeee636",
-    "mavenCoordinate": "net.openan.workflow.sdk:workflow-engine:0.1.0-SNAPSHOT",
+    "commit": "5da3eb7bd13527cf7a3c61bb99798ffda3b81772",
+    "mavenCoordinate": "net.openan.workflow.sdk:workflow-engine:1.0.0",
     "note": "Includes automation callbacks and records workflow and step durations in seconds."
   },
   "a2a-t-sdk-java": {
@@ -27,9 +27,9 @@
   },
   "observability-sdk-java": {
     "repository": "https://github.com/project-openan/observability-sdk-java.git",
-    "commit": "1d26036932124aa97bac664b2e35c0c010f9b5b5",
-    "mavenCoordinate": "net.openan:observability-sdk:0.1.0-SNAPSHOT",
-    "note": "Includes official A2A integration and excludes A2A-T model usage from Agent token metrics (observability-sdk-java PR #83)."
+    "commit": "3ac67c1718a819810e1207dd540d61d8d1045a66",
+    "mavenCoordinate": "net.openan:observability-sdk:1.0.0",
+    "note": "1.0.0 release: official A2A integration, A2A-T model usage excluded from Agent token metrics (PR #83), and a multi-module Maven reactor."
   },
   "scenario": {
     "source": "https://github.com/project-openan/observability-sdk-java/pull/29",
