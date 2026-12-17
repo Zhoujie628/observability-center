@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { taskTypeLabel, t, useLocale, workflowTitle } from '../i18n';
 import { fmtAgo, fmtMs, fmtTime } from '../lib/format';
-import { keyToDate, periodKeyOf, periodStart, periodEnd } from '../lib/period';
+import { keyToDate, periodKeyOf, periodStart, periodEnd, trendBucketIndex, trendBucketLabel, trendBucketStarts } from '../lib/period';
 import { explainNetworkError, summarizeNetworkError } from '../lib/net-error';
 import { BizKpi, StatusPill } from '../ui/common';
 import { IconFilter, IconRefresh, IconSearch } from '../ui/icons';
@@ -223,16 +223,9 @@ function fmtSeconds(ms) {
     return `${s >= 100 ? Math.round(s) : Number(s.toFixed(1))}s`;
 }
 
-/** 趋势图每个数据点对应的时间段起点；一个点覆盖的时间越长，文字越粗：按月、按日或到分钟。 */
-function bucketLabel(time, hours) {
-    if (hours >= 24 * 20) return `${time.getFullYear()}-${pad(time.getMonth() + 1)}`;
-    if (hours >= 24) return `${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
-    return `${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
-}
-
 /** 趋势折线图：本期实线 + 上期虚线，可选 SLO 阈值线。Y 轴从 0 开始，上限取 yMax 或数据的最小整洁上限；
- *  鼠标悬停时标出最接近的数据点，并显示它的时间（X 轴）和两期的数值（Y 轴）。 */
-function LineChart({ cur, prev, fmtY, fmtTip, threshold, yMax, xLabel }) {
+ *  鼠标悬停时标出最接近的数据点，并显示该点在本期和上期各自的时间（X 轴）和数值（Y 轴）。 */
+function LineChart({ cur, prev, fmtY, fmtTip, threshold, yMax, xLabel, prevXLabel }) {
     const w = 320, h = 92;
     const [hover, setHover] = useState(null);
     const all = [...cur, ...prev].filter((v) => v != null);
@@ -249,7 +242,9 @@ function LineChart({ cur, prev, fmtY, fmtTip, threshold, yMax, xLabel }) {
         const px = ((event.clientX - box.left) / box.width) * w;
         setHover(Math.max(0, Math.min(n - 1, Math.round(((px - 8) / (w - 16)) * Math.max(1, n - 1)))));
     };
-    const at = hover == null ? null : { x: x(hover), cur: cur[hover], prev: prev[hover] };
+    const at = hover == null || hover >= n ? null : { x: x(hover), cur: cur[hover], prev: prev[hover] };
+    // 点的个数随周期维度变化后，原来记住的悬停位置可能已超出范围
+    useEffect(() => { setHover(null); }, [n]);
     return (
         <div className="obs-chart-plot">
             <svg className="obs-chart-svg" viewBox={`0 0 ${w} ${h}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
@@ -280,36 +275,34 @@ function LineChart({ cur, prev, fmtY, fmtTip, threshold, yMax, xLabel }) {
                 )}
             </svg>
             {at && !empty && (
-                // 提示框跟着数据点左右移动，两端收进来一些，避免伸出卡片
+                // 提示框跟着数据点左右移动，两端收进来一些，避免伸出卡片。两期各有自己的时间：上期同一点的时间与本期相差一个周期
                 <div className="obs-chart-tip" style={{ left: `${Math.max(24, Math.min(76, (at.x / w) * 100))}%` }}>
-                    <div className="obs-chart-tip-time">{xLabel(hover)}</div>
-                    <div className="obs-chart-tip-row"><span><i className="obs-chart-tip-dot obs-chart-tip-dot-cur" />{t('ov.trend.current')}</span><b>{at.cur != null ? fmtTip(at.cur) : '—'}</b></div>
-                    <div className="obs-chart-tip-row"><span><i className="obs-chart-tip-dot" />{t('ov.trend.previous')}</span><b>{at.prev != null ? fmtTip(at.prev) : '—'}</b></div>
+                    <div className="obs-chart-tip-row"><span><i className="obs-chart-tip-dot obs-chart-tip-dot-cur" />{t('ov.trend.current')}<em className="obs-chart-tip-time">{xLabel(hover)}</em></span><b>{at.cur != null ? fmtTip(at.cur) : '—'}</b></div>
+                    <div className="obs-chart-tip-row"><span><i className="obs-chart-tip-dot" />{t('ov.trend.previous')}<em className="obs-chart-tip-time">{prevXLabel(hover)}</em></span><b>{at.prev != null ? fmtTip(at.prev) : '—'}</b></div>
                 </div>
             )}
         </div>
     );
 }
 
-/** 把周期内的任务按时间等分成 points 个桶，逐桶算指标，形成趋势序列。 */
-function buildTrend(taskList, type, period, metric, points) {
-    const start = period.start.getTime(), end = period.end.getTime();
-    const buckets = Array.from({ length: points }, () => []);
+/** 把一段时间内的任务按趋势图的时间段（trendBucketStarts）分桶，逐桶算指标，形成趋势序列。
+ *  base 是这段时间自己的起点：上期的任务按同样的时间段宽度从上期起点开始分桶，才能和本期逐点对比。 */
+function buildTrend(taskList, starts, period, metric, base) {
+    const buckets = starts.map(() => []);
+    const shift = period.start.getTime() - base.getTime();
     for (const t of taskList) {
         const ts = new Date(t.startedAt).getTime();
         if (!Number.isFinite(ts)) continue;
-        const idx = Math.min(points - 1, Math.max(0, Math.floor(((ts - start) / (end - start)) * points)));
-        buckets[idx].push(t);
+        buckets[trendBucketIndex(starts, ts + shift)].push(t);
     }
     const now = Date.now();
     return buckets.map((b, i) => {
-        const bucketEnd = start + ((i + 1) / points) * (end - start);
+        const bucketEnd = i + 1 < starts.length ? starts[i + 1].getTime() : period.end.getTime();
         if (bucketEnd > now && b.length === 0) return null;
         return computeMetrics(b)[metric];
     });
 }
 
-const TREND_POINTS = { day: 24, week: 7, month: 30, quarter: 13, year: 12 };
 const SLO = 99;
 
 /** 按工作流类型表格的列，以及首次点击表头时的排序方向：序号是行号，不参与排序；类型是文字列，先升序；其余是数值列，先降序。 */
@@ -390,6 +383,11 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
 
     const prevKey = useMemo(() => prevPeriodKey(periodType, keyToDate(currentPeriod.key, periodType)), [periodType, currentPeriod]);
     const prevTasks = useMemo(() => allTasks.filter((t) => inPeriod(t, periodType, prevKey)), [allTasks, periodType, prevKey]);
+    // 上期的起点和终点：上期的趋势按同样的时间段宽度从上期起点开始分桶，才能和本期逐点对比
+    const prevStart = useMemo(() => periodStart(periodType, keyToDate(prevKey, periodType)), [periodType, prevKey]);
+    const prevEnd = useMemo(() => periodEnd(periodType, keyToDate(prevKey, periodType)), [periodType, prevKey]);
+    // 趋势图的每个点对应一个按日历对齐的时间段（某一天的运行落在这一天所在的点上）
+    const trendStarts = useMemo(() => trendBucketStarts(periodType, currentPeriod), [periodType, currentPeriod]);
 
     const cur = computeMetrics(tasks);
     const prev = computeMetrics(prevTasks);
@@ -601,18 +599,22 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                 ['p95', 'ov.trend.e2eP95', fmtSeconds, fmtMs, null, null],
                                 ['total', 'ov.trend.executions', (v) => `${Math.round(v)}`, fmtInt, null, null],
                             ].map(([metric, titleKey, fmtY, fmtTip, th, yMax]) => {
-                                const points = TREND_POINTS[periodType] || 12;
-                                const curTrend = buildTrend(trendTasks, periodType, currentPeriod, metric, points);
-                                const prevTrend = buildTrend(prevTrendTasks, periodType, currentPeriod, metric, points);
+                                const curTrend = buildTrend(trendTasks, trendStarts, currentPeriod, metric, currentPeriod.start);
+                                const prevTrend = buildTrend(prevTrendTasks, trendStarts, currentPeriod, metric, prevStart);
                                 const curVal = computeMetrics(trendTasks)[metric];
                                 const fmtVal = metric === 'p95' ? fmtMs(curVal) : metric === 'total' ? fmtInt(curVal) : `${curVal.toFixed(1)}%`;
-                                // 悬停提示里的 X 轴时间：周期被等分成 points 段，第 i 个点对应第 i 段的起点
-                                const span = currentPeriod.end - currentPeriod.start;
-                                const xLabel = (i) => bucketLabel(new Date(currentPeriod.start.getTime() + (i / points) * span), span / points / 3600000);
+                                // 悬停提示里的 X 轴时间：第 i 个点对应的时间段，从它的起点到下一个点的起点（最后一个点到周期终点）
+                                const bucketEnd = (i) => (i + 1 < trendStarts.length ? trendStarts[i + 1] : currentPeriod.end);
+                                const xLabel = (i) => trendBucketLabel(trendStarts[i], bucketEnd(i));
+                                // 上期同一点的时间段：把本期的时间段整体往前移一个周期；上期比本期短时，多出来的点在上期没有对应的时间
+                                const shift = prevStart.getTime() - currentPeriod.start.getTime();
+                                const prevXLabel = (i) => (trendStarts[i].getTime() + shift < prevEnd.getTime()
+                                    ? trendBucketLabel(new Date(trendStarts[i].getTime() + shift), new Date(Math.min(bucketEnd(i).getTime() + shift, prevEnd.getTime())))
+                                    : '—');
                                 return (
                                     <div className="obs-chart-cell" key={metric}>
                                         <div className="obs-chart-cell-title"><span>{t(titleKey)}</span><b>{fmtVal}</b></div>
-                                        <LineChart cur={curTrend} prev={prevTrend} fmtY={fmtY} fmtTip={fmtTip} threshold={th} yMax={yMax} xLabel={xLabel} />
+                                        <LineChart cur={curTrend} prev={prevTrend} fmtY={fmtY} fmtTip={fmtTip} threshold={th} yMax={yMax} xLabel={xLabel} prevXLabel={prevXLabel} />
                                         <div className="obs-xaxis">{xLabels.map((label, i) => <span key={i}>{label}</span>)}</div>
                                     </div>
                                 );
