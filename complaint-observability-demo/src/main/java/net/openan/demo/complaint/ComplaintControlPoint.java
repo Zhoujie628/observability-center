@@ -56,7 +56,7 @@ final class ComplaintControlPoint implements ControlPoint {
 
     @Override
     public java.util.Optional<Boolean> stepAutomated(String stepName, boolean success) {
-        return success ? java.util.Optional.of(!(System.getProperty("demo.scenario", "complaint").equals("mobile-fault") && stepName.equals("step4"))) : java.util.Optional.empty();
+        return success ? java.util.Optional.of(!(System.getProperty("demo.scenario", "complaint").equals("mobile-fault") && stepName.equals("现场查询与维修指导"))) : java.util.Optional.empty();
     }
 
     @Override
@@ -103,7 +103,7 @@ final class ComplaintControlPoint implements ControlPoint {
     }
 
     static long businessWaitMillis(String scenario, String step, long businessDelay, long manualDelay) {
-        return businessDelay + (scenario.equals("mobile-fault") && "step4".equals(step) ? manualDelay : 0);
+        return businessDelay + (scenario.equals("mobile-fault") && "现场查询与维修指导".equals(step) ? manualDelay : 0);
     }
 
     private static String extensionName(String skill) {
