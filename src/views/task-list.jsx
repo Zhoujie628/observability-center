@@ -307,6 +307,73 @@ function buildTrend(taskList, starts, period, metric, base) {
 
 const SLO = 99;
 
+/** 加载占位块：数据到达前显示在卡片里数据的位置上，带轻微的流动效果。 */
+function Skeleton({ width = '100%', height = 12, className = '' }) {
+    return <span aria-hidden="true" className={`obs-skeleton ${className}`} style={{ width, height }} />;
+}
+
+const KPI_LABELS = ['ov.kpi.executions', 'ov.kpi.successRate', 'ov.kpi.automationRate', 'ov.kpi.e2eP95', 'ov.kpi.tokenCost'];
+
+/** 首次加载的提示：和原来一样是居中的转圈加文字，盖在占位的卡片上面；数据到达后消失。 */
+function LoadingOverlay() {
+    return (
+        <div className="obs-loading-overlay" role="status">
+            <div className="obs-list-empty obs-loading-box">
+                <div className="obs-spinner" />
+                <p>{t('ov.loading')}</p>
+            </div>
+        </div>
+    );
+}
+
+/** 首次加载时的指标卡片：标题是真实的，数值和环比用占位块代替。 */
+function KpiSkeleton() {
+    return KPI_LABELS.map((labelKey) => (
+        <BizKpi key={labelKey} label={t(labelKey)} value={<Skeleton width={72} height={24} />} sub={<Skeleton width={80} height={24} />} />
+    ));
+}
+
+/** 首次加载时按工作流类型表格的行：表头是真实的，单元格用占位块代替。 */
+function TypeTableSkeleton() {
+    return Array.from({ length: 6 }, (_, row) => (
+        <tr key={row} className="obs-skeleton-row">
+            <td><Skeleton width={16} /></td>
+            <td><Skeleton width={`${76 - (row % 3) * 12}%`} /></td>
+            {[0, 1, 2, 3, 4].map((cell) => <td key={cell} className="num"><Skeleton width={44} /></td>)}
+        </tr>
+    ));
+}
+
+/** 首次加载时的趋势图卡片：标题和横轴刻度是真实的，图形区域用占位块代替。 */
+function ChartSkeleton({ titleKey, xLabels }) {
+    return (
+        <div className="obs-chart-cell obs-skeleton-block">
+            <div className="obs-chart-cell-title"><span>{t(titleKey)}</span><Skeleton width={44} height={14} /></div>
+            {/* 图形区域按真实图表的宽高比撑开，数据到达后卡片高度不变 */}
+            <span aria-hidden="true" className="obs-skeleton obs-skeleton-chart" />
+            <div className="obs-xaxis">{xLabels.map((label, i) => <span key={i}>{label}</span>)}</div>
+        </div>
+    );
+}
+
+/** 首次加载时执行列表的行：表头是真实的，各行用占位块代替。 */
+function ExecRowsSkeleton() {
+    return Array.from({ length: 8 }, (_, row) => (
+        <div key={row} className="obs-task-row obs-skeleton-row">
+            <span><Skeleton width={16} /></span>
+            <span><Skeleton width={`${88 - (row % 3) * 14}%`} /></span>
+            <span><Skeleton width={`${72 - (row % 2) * 16}%`} height={18} /></span>
+            <span><Skeleton width={40} height={18} /></span>
+            <span><Skeleton width="82%" /></span>
+            <span><Skeleton width={36} /></span>
+            <span><Skeleton width={20} /></span>
+            <span><Skeleton width={48} height={18} /></span>
+            <span><Skeleton width={36} /></span>
+            <span className="obs-task-actions"><Skeleton width={64} height={22} /></span>
+        </div>
+    ));
+}
+
 /** 按工作流类型表格的列，以及首次点击表头时的排序方向：序号是行号，不参与排序；类型是文字列，先升序；其余是数值列，先降序。 */
 const TYPE_COLUMNS = [
     { key: 'index', labelKey: 'ov.col.index' },
@@ -375,6 +442,8 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
     const gridTemplate = useMemo(() => buildGridTemplate(widths), [widths]);
     const hasCustomWidths = Object.keys(widths).length > 0;
     const allTasks = (dataset?.tasks || []).slice();
+    // 首次加载：还没有数据时先把各张卡片按布局画出来（占位块），请求逻辑不变，数据到达后再填入
+    const firstLoad = loading && !dataset;
     // 订阅语言变化：门户切换语言时整页重新渲染
     const locale = useLocale();
 
@@ -503,9 +572,6 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
 
     return (
         <div className="obs-body">
-            {loading && !dataset && (
-                <div className="obs-list-empty"><div className="obs-spinner" /><p>{t('ov.loading')}</p></div>
-            )}
             {error && !dataset && (
                 <div className="obs-list-empty">
                     <p className="obs-error-title">{t('ov.loadFailed')}</p>
@@ -518,7 +584,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                     <button type="button" className="obs-btn obs-btn-primary" onClick={onReload}><IconRefresh /><span>{t('ov.retry')}</span></button>
                 </div>
             )}
-            {dataset && (
+            {(dataset || firstLoad) && (
                 <>
                 <div className="obs-list-tools">
                     <div className="obs-filter">
@@ -535,16 +601,20 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                             ? <span className="obs-status-text obs-status-ready">{t('ov.periodDone')}</span>
                             : <>
                                 <span className="obs-status-text obs-status-loading">{currentPeriod.progress}</span>
-                                <span className="obs-list-hint">{t('ov.compareHint')}</span>
-                              </>}
+                                 <span className="obs-list-hint">{t('ov.compareHint')}</span>
+                               </>}
                     </div>
                 </div>
                 <div className="obs-biz-kpis">
-                    <BizKpi label={t('ov.kpi.executions')} value={fmtInt(cur.total)} sub={<DeltaPill cur={cur.total} prev={prev.total} good="neutral" />} />
-                    <BizKpi label={t('ov.kpi.successRate')} value={`${cur.successRate.toFixed(1)}%`} sub={<DeltaPill cur={cur.successRate} prev={prev.successRate} unit="pp" good="up" prevFmt={(v) => `${v.toFixed(1)}%`} />} />
-                    <BizKpi label={t('ov.kpi.automationRate')} value={`${cur.automationRate.toFixed(1)}%`} sub={<DeltaPill cur={cur.automationRate} prev={prev.automationRate} unit="pp" good="up" prevFmt={(v) => `${v.toFixed(1)}%`} />} />
-                    <BizKpi label={t('ov.kpi.e2eP95')} value={fmtMs(cur.p95)} sub={<DeltaPill cur={cur.p95} prev={prev.p95} unit="pct" good="down" prevFmt={(v) => fmtMs(Math.round(v))} />} />
-                    <BizKpi label={t('ov.kpi.tokenCost')} value={fmtInt(cur.perWfToken)} sub={<DeltaPill cur={cur.perWfToken} prev={prev.perWfToken} unit="pct" good="down" />} />
+                    {firstLoad ? <KpiSkeleton /> : (
+                        <>
+                            <BizKpi label={t('ov.kpi.executions')} value={fmtInt(cur.total)} sub={<DeltaPill cur={cur.total} prev={prev.total} good="neutral" />} />
+                            <BizKpi label={t('ov.kpi.successRate')} value={`${cur.successRate.toFixed(1)}%`} sub={<DeltaPill cur={cur.successRate} prev={prev.successRate} unit="pp" good="up" prevFmt={(v) => `${v.toFixed(1)}%`} />} />
+                            <BizKpi label={t('ov.kpi.automationRate')} value={`${cur.automationRate.toFixed(1)}%`} sub={<DeltaPill cur={cur.automationRate} prev={prev.automationRate} unit="pp" good="up" prevFmt={(v) => `${v.toFixed(1)}%`} />} />
+                            <BizKpi label={t('ov.kpi.e2eP95')} value={fmtMs(cur.p95)} sub={<DeltaPill cur={cur.p95} prev={prev.p95} unit="pct" good="down" prevFmt={(v) => fmtMs(Math.round(v))} />} />
+                            <BizKpi label={t('ov.kpi.tokenCost')} value={fmtInt(cur.perWfToken)} sub={<DeltaPill cur={cur.perWfToken} prev={prev.perWfToken} unit="pct" good="down" />} />
+                        </>
+                    )}
                 </div>
 
                 <div className="obs-type-trend-wrap">
@@ -573,6 +643,8 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                 })}
                             </tr></thead>
                             <tbody>
+                                {firstLoad ? <TypeTableSkeleton /> : (
+                                    <>
                                 {/* 首行是全部类型的汇总，不占行号 */}
                                 <tr className={`selectable ${typeFilter === 'all' ? 'selected' : ''}`} onClick={() => setTypeFilter('all')}>
                                     <td />
@@ -597,11 +669,13 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                         </tr>
                                     );
                                 })}
+                                    </>
+                                )}
                             </tbody>
                         </table>
                         </div>
                         <div className="obs-panel-note obs-type-footer">
-                            <span>{t('ov.typeTable.total', { count: typeRows.length })}</span>
+                            <span>{firstLoad ? <Skeleton width={64} /> : t('ov.typeTable.total', { count: typeRows.length })}</span>
                             <span>{t('ov.typeTable.hint')}</span>
                         </div>
                     </div>
@@ -617,6 +691,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                 ['p95', 'ov.trend.e2eP95', fmtSeconds, fmtMs, null, null],
                                 ['total', 'ov.trend.executions', (v) => `${Math.round(v)}`, fmtInt, null, null],
                             ].map(([metric, titleKey, fmtY, fmtTip, th, yMax]) => {
+                                if (firstLoad) return <ChartSkeleton key={metric} titleKey={titleKey} xLabels={xLabels} />;
                                 const curTrend = buildTrend(trendTasks, trendStarts, currentPeriod, metric, currentPeriod.start);
                                 const prevTrend = buildTrend(prevTrendTasks, trendStarts, currentPeriod, metric, prevStart);
                                 const curVal = computeMetrics(trendTasks)[metric];
@@ -726,7 +801,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                     );
                                 })}
                             </div>
-                            {pageRows.map((row, index) => {
+                            {firstLoad ? <ExecRowsSkeleton /> : pageRows.map((row, index) => {
                                 // 自动化取列表接口的 automated；接口没有返回时按全自动显示
                                 // 行以执行 ID 标识（列表接口的 runId 为必填项）：同一工作流的多次执行工作流 ID 相同，不能用它标识行
                                 // 序号在所有页里连续
@@ -758,7 +833,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                     </div>
                                 );
                             })}
-                            {filtered.length === 0 && <div className="obs-list-empty"><p>{t('ov.exec.noMatch')}</p></div>}
+                            {!firstLoad && filtered.length === 0 && <div className="obs-list-empty"><p>{t('ov.exec.noMatch')}</p></div>}
                         </div>
                     </div>
                     {rows.length > 0 && (
@@ -784,12 +859,14 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                             </label>
                         </div>
                     )}
-                    <div className="obs-panel-note">{BUSINESS_ENTRY_SHOWN
+                    {!firstLoad && <div className="obs-panel-note">{BUSINESS_ENTRY_SHOWN
                         ? t('ov.exec.note', { shown: pageRows.length, total, button: t('ov.exec.business') })
-                        : t('ov.exec.noteRaw', { shown: pageRows.length, total })}</div>
+                        : t('ov.exec.noteRaw', { shown: pageRows.length, total })}</div>}
                 </div>
                 </>
             )}
+            {/* 首次加载时卡片先按布局画出来（占位块），加载提示像原来一样居中显示，盖在卡片上面 */}
+            {firstLoad && <LoadingOverlay />}
         </div>
     );
 }

@@ -420,6 +420,7 @@
 
 /* ---------- 任务列表 / 详情 ---------- */
 .obs-body {
+    position: relative;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -758,6 +759,53 @@ html.dark .obs-pager-input { background: #18181b; color: #e5e7eb; }
 .obs-pager .obs-select { padding: 3px 8px; }
 .obs-pager .obs-btn { padding: 3px 9px; font-size: 12px; }
 .obs-pager .obs-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* 首次加载时的占位块：画在卡片里数据的位置上，带轻微的流动效果；请求完成后在同一个位置换成数据 */
+.obs-skeleton {
+    display: inline-block;
+    max-width: 100%;
+    border-radius: 6px;
+    vertical-align: middle;
+    background: linear-gradient(90deg, rgba(127, 127, 127, 0.12) 25%, rgba(127, 127, 127, 0.26) 37%, rgba(127, 127, 127, 0.12) 63%);
+    background-size: 400% 100%;
+    animation: obs-skeleton-flow 1.4s ease infinite;
+}
+
+@keyframes obs-skeleton-flow {
+    from { background-position: 100% 50%; }
+    to { background-position: 0 50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .obs-skeleton { animation: none; }
+}
+
+html.dark .obs-skeleton {
+    background: linear-gradient(90deg, rgba(127, 127, 127, 0.16) 25%, rgba(127, 127, 127, 0.32) 37%, rgba(127, 127, 127, 0.16) 63%);
+    background-size: 400% 100%;
+}
+
+/* 占位的行不响应鼠标，也不显示行背景 */
+.obs-skeleton-row, .obs-skeleton-block { pointer-events: none; }
+.obs-skeleton-row:hover { background: transparent; }
+
+/* 首次加载的提示：和原来的加载提示一样居中（转圈加文字），半透明地盖在占位的卡片上面 */
+.obs-loading-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.6);
+}
+
+html.dark .obs-loading-overlay { background: rgba(24, 24, 27, 0.6); }
+.obs-loading-box { padding: 0; }
+
+/* 趋势图的图形区域：与真实图表保持相同的宽高比，数据到达后卡片高度不变 */
+.obs-skeleton-chart { display: block; width: 100%; height: auto; aspect-ratio: 320 / 92; }
 
 html.dark .obs-col-resizer::after { background: rgba(127, 127, 127, 0.45); }
 html.dark .obs-col-resizer:hover,
